@@ -255,6 +255,7 @@ export function CoachWorkspace({ path, navigate }) {
   const [rosterRefreshToken, setRosterRefreshToken] = useState(0);
   const [assignmentPanelOpen, setAssignmentPanelOpen] = useState(false);
   const [assignmentAthleteId, setAssignmentAthleteId] = useState('');
+  const [assignmentStatus, setAssignmentStatus] = useState({ type: '', message: '' });
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileDraft, setProfileDraft] = useState(null);
   const [profileDraftError, setProfileDraftError] = useState('');
@@ -465,35 +466,42 @@ export function CoachWorkspace({ path, navigate }) {
   async function onAssignExistingAthlete(event) {
     event.preventDefault();
     if (role !== 'coach') {
-      setError('Only coach accounts can assign athletes.');
+      setAssignmentStatus({ type: 'error', message: 'Only coach accounts can assign athletes.' });
       return;
     }
     const requestedAthleteId = assignmentAthleteId.trim();
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedAthleteId)) {
-      setError('Enter a valid existing athlete profile UUID.');
+      setAssignmentStatus({ type: 'error', message: 'Enter a valid existing athlete profile UUID.' });
       return;
     }
-    if (submissionLock.current) return;
+    if (submissionLock.current) {
+      setAssignmentStatus({ type: 'loading', message: 'This assignment is already being submitted.' });
+      return;
+    }
 
     submissionLock.current = true;
     setSubmitting(true);
     setError('');
     setSuccess('');
+    setAssignmentStatus({ type: 'loading', message: 'Assigning athlete…' });
     let assignmentSaved = false;
     try {
       const result = await assignExistingAthlete(requestedAthleteId);
       assignmentSaved = true;
       const refreshedRoster = await loadCoachAthletes(userId, role);
       setRoster(refreshedRoster);
-      setAssignmentPanelOpen(false);
       setAssignmentAthleteId('');
-      setSuccess(result.already_assigned
+      const message = result.already_assigned
         ? 'This athlete was already assigned. The roster has been refreshed.'
-        : 'Athlete assigned. The roster has been refreshed.');
+        : 'Athlete assigned successfully. The roster has been refreshed.';
+      setAssignmentStatus({ type: 'success', message });
+      setSuccess(message);
     } catch (assignmentError) {
-      setError(assignmentSaved
+      const message = assignmentSaved
         ? `The assignment was saved, but the roster could not be refreshed. ${safeMessage(assignmentError, 'Refresh the roster to confirm the assignment.')}`
-        : safeMessage(assignmentError, 'The athlete could not be assigned. Please try again.'));
+        : safeMessage(assignmentError, 'The athlete could not be assigned. Please try again.');
+      setAssignmentStatus({ type: 'error', message });
+      setError(message);
     } finally {
       submissionLock.current = false;
       setSubmitting(false);
@@ -940,7 +948,10 @@ export function CoachWorkspace({ path, navigate }) {
         </div>}
 
         {path === '/coach/athletes' && <Card title={`${filteredRoster.length} ${isAdmin ? 'athletes' : 'assigned athletes'}`} eyebrow="AUTHORIZED ROSTER" action={<div className="coach-roster-actions">
-          {!isAdmin && role === 'coach' && <button className="secondary-action" type="button" onClick={() => setAssignmentPanelOpen((open) => !open)}><UserPlus /> Assign existing athlete</button>}
+          {!isAdmin && role === 'coach' && <button className="secondary-action" type="button" onClick={() => {
+            setAssignmentPanelOpen((open) => !open);
+            setAssignmentStatus({ type: '', message: '' });
+          }}><UserPlus /> Assign existing athlete</button>}
           <button className="secondary-action" type="button" onClick={() => setRosterRefreshToken((token) => token + 1)} disabled={loading}><RefreshCw /> {loading ? 'Refreshing…' : 'Refresh roster'}</button>
         </div>}>
           {analyticsError && <div className="portal-alert error" role="alert">{analyticsError}</div>}
@@ -948,8 +959,12 @@ export function CoachWorkspace({ path, navigate }) {
             <div><strong>Assign an existing athlete</strong><p>Enter a known athlete profile UUID. The trusted database function verifies the athlete role, uses your signed-in coach identity, and safely handles duplicates. Unassigned athlete discovery is not available in the current client.</p></div>
             <button className="secondary-action" type="button" onClick={() => setAssignmentPanelOpen(false)}>Close</button>
             <form className="portal-stack-form coach-assignment-form" onSubmit={onAssignExistingAthlete}>
-              <label>Existing athlete profile UUID<input value={assignmentAthleteId} onChange={(event) => setAssignmentAthleteId(event.target.value)} maxLength="36" pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required /></label>
+              <label>Existing athlete profile UUID<input value={assignmentAthleteId} onChange={(event) => {
+                setAssignmentAthleteId(event.target.value);
+                if (assignmentStatus.type !== 'loading') setAssignmentStatus({ type: '', message: '' });
+              }} maxLength="36" pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required /></label>
               <button className="primary-action" type="submit" disabled={submitting || !assignmentAthleteId.trim()}>{submitting ? 'Assigning…' : 'Assign athlete'}</button>
+              {assignmentStatus.message && <div className={`portal-alert ${assignmentStatus.type === 'success' ? 'success' : assignmentStatus.type === 'loading' ? 'info' : 'error'}`} role={assignmentStatus.type === 'success' || assignmentStatus.type === 'loading' ? 'status' : 'alert'}>{assignmentStatus.message}</div>}
             </form>
           </div>}
           <div className="coach-analytics-filters coach-roster-filters">
