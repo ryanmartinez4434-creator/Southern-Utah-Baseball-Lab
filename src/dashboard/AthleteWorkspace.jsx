@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity, CalendarDays, CheckCircle2, ClipboardCheck, Dumbbell,
   FileVideo, Gauge, LayoutDashboard, MessageSquare, User,
@@ -6,12 +6,15 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import {
   completeTrainingAssignment,
+  createCoachFeedback,
   isTrainingSchemaUnavailable,
+  loadAssignedMessagingCoaches,
   loadAthleteAssignments,
   loadAthleteFeedback,
 } from '../lib/trainingData';
 import { loadAthleteProfile, saveAthleteProfile } from '../lib/portalData';
 import { Card, EmptyState, PageHeading } from './DashboardLayout';
+import { ConversationThread } from './ConversationThread';
 
 const athleteNavItems = [
   { label: 'Overview', path: '/athlete', icon: LayoutDashboard },
@@ -43,7 +46,7 @@ const departments = [
 function displayError(error, fallback) {
   if (error?.code === '42501') return 'Your account does not have permission for this action.';
   if (error?.code === '23505') return 'This item has already been completed.';
-  return fallback;
+  return error?.message || fallback;
 }
 
 function completedRecord(assignment) {
@@ -123,12 +126,17 @@ export function AthleteWorkspace({ path, navigate }) {
   const [profile, setProfile] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [messagingCoaches, setMessagingCoaches] = useState([]);
+  const [selectedCoachId, setSelectedCoachId] = useState('');
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [trainingAvailable, setTrainingAvailable] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
   const [completingId, setCompletingId] = useState(null);
   const [values, setValues] = useState(emptyValues);
+  const messageSendingLock = useRef(false);
   const athleteId = user?.id;
 
   useEffect(() => {
@@ -143,9 +151,9 @@ export function AthleteWorkspace({ path, navigate }) {
           loadAthleteProfile(athleteId),
           loadAthleteAssignments(athleteId),
         ]);
-        const feedbackResult = path === '/athlete/messages'
-          ? await loadAthleteFeedback(athleteId)
-          : { available: true, feedback: [] };
+        const [feedbackResult, coaches] = path === '/athlete/messages'
+          ? await Promise.all([loadAthleteFeedback(athleteId), loadAssignedMessagingCoaches()])
+          : [{ available: true, feedback: [] }, []];
 
         if (!active) return;
         setProfile(profileRecord);
@@ -159,6 +167,10 @@ export function AthleteWorkspace({ path, navigate }) {
         setAssignments(trainingResult.assignments);
         setTrainingAvailable(trainingResult.available && feedbackResult.available);
         setFeedback(feedbackResult.feedback);
+        setMessagingCoaches(coaches);
+        setSelectedCoachId((current) => coaches.some((coach) => coach.coach_id === current)
+          ? current
+          : coaches[0]?.coach_id || '');
       } catch (loadError) {
         if (active) {
           setTrainingAvailable(false);
@@ -172,6 +184,32 @@ export function AthleteWorkspace({ path, navigate }) {
     load();
     return () => { active = false; };
   }, [athleteId, path]);
+
+  async function sendConversationMessage(event) {
+    event.preventDefault();
+    if (messageSendingLock.current || !selectedCoachId || !messageDraft.trim()) return;
+    messageSendingLock.current = true;
+    setSendingMessage(true);
+    setError('');
+    setSuccess('');
+    try {
+      const created = await createCoachFeedback({
+        athlete_id: athleteId,
+        coach_id: selectedCoachId,
+        sender_id: athleteId,
+        assignment_id: null,
+        message: messageDraft.trim(),
+      });
+      setFeedback((current) => [...current, created]);
+      setMessageDraft('');
+      setSuccess('Message sent to your coach.');
+    } catch (sendError) {
+      setError(displayError(sendError, 'Your message could not be sent. Please try again.'));
+    } finally {
+      messageSendingLock.current = false;
+      setSendingMessage(false);
+    }
+  }
 
   const setField = (field, value) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -329,12 +367,28 @@ export function AthleteWorkspace({ path, navigate }) {
           )}
 
           {path === '/athlete/messages' && (
-            <Card title="Coach feedback" eyebrow="PRIVATE TO YOUR ACCOUNT">
+            <Card title="Messages" eyebrow="YOUR COACHING TEAM">
               {!trainingAvailable
                 ? <TrainingUnavailable />
-                : feedback.length === 0
-                  ? <EmptyState title="No coach feedback yet" copy="Feedback from your assigned coaching team will appear here." />
-                  : <div className="portal-record-list">{feedback.map((item) => <article className="portal-record" key={item.id}><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></article>)}</div>}
+                : messagingCoaches.length === 0
+                  ? <EmptyState title="No assigned coach" copy="Messaging is available after a coach is assigned to your account." />
+                  : <>
+                    {messagingCoaches.length > 1 && <label className="conversation-contact">Coach<select value={selectedCoachId} onChange={(event) => setSelectedCoachId(event.target.value)}>{messagingCoaches.map((coach) => <option key={coach.coach_id} value={coach.coach_id}>{coach.coach_name}</option>)}</select></label>}
+                    <ConversationThread
+                      messages={feedback.filter((message) => message.coach_id === selectedCoachId)}
+                      currentUserId={athleteId}
+                      senderName={(message) => message.sender_id === athleteId
+                        ? athleteName
+                        : messagingCoaches.find((coach) => coach.coach_id === message.sender_id)?.coach_name || 'Coach'}
+                      value={messageDraft}
+                      onChange={setMessageDraft}
+                      onSubmit={sendConversationMessage}
+                      sending={sendingMessage}
+                      disabled={!selectedCoachId}
+                      emptyTitle="Start a conversation"
+                      emptyCopy="Send a message to your assigned coach. Earlier messages will stay here."
+                    />
+                  </>}
             </Card>
           )}
 

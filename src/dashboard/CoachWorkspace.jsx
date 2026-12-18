@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { loadCoachAthletes } from '../lib/portalData';
+import { ConversationThread } from './ConversationThread';
 import {
   addWorkoutExercise,
   assignWorkout,
@@ -133,6 +134,8 @@ export function CoachWorkspace({ path, navigate }) {
   const [workoutExerciseDrafts, setWorkoutExerciseDrafts] = useState({});
   const [workoutExercisesLoading, setWorkoutExercisesLoading] = useState(false);
   const [feedback, setFeedback] = useState([]);
+  const [selectedMessageAthleteId, setSelectedMessageAthleteId] = useState('');
+  const [messageDraft, setMessageDraft] = useState('');
   const [trainingAvailable, setTrainingAvailable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -166,6 +169,11 @@ export function CoachWorkspace({ path, navigate }) {
         const athletes = await loadCoachAthletes(userId, role);
         if (!active) return;
         setRoster(athletes);
+        if (path === '/coach/messages') {
+          setSelectedMessageAthleteId((current) => athletes.some((athlete) => athlete.id === current)
+            ? current
+            : athletes[0]?.id || '');
+        }
 
         const needsTraining = path === '/coach'
           || path === '/coach/athletes'
@@ -425,12 +433,29 @@ export function CoachWorkspace({ path, navigate }) {
       const created = await createCoachFeedback({
         athlete_id: record.id,
         coach_id: userId,
+        sender_id: userId,
         assignment_id: null,
         message: feedbackForm.message.trim(),
       });
-      setFeedback((current) => [created, ...current]);
+      setFeedback((current) => [...current, created]);
       setFeedbackForm({ athlete_id: '', message: '' });
     }, 'Feedback sent to the athlete.');
+  }
+
+  async function onSendConversationMessage(event) {
+    event.preventDefault();
+    if (!selectedMessageAthleteId || !messageDraft.trim()) return;
+    await submitAction(async () => {
+      const created = await createCoachFeedback({
+        athlete_id: selectedMessageAthleteId,
+        coach_id: userId,
+        sender_id: userId,
+        assignment_id: null,
+        message: messageDraft.trim(),
+      });
+      setFeedback((current) => [...current, created]);
+      setMessageDraft('');
+    }, 'Message sent to the athlete.');
   }
 
   const isAdmin = role === 'admin';
@@ -474,7 +499,7 @@ export function CoachWorkspace({ path, navigate }) {
       '/coach/assessments': 'Performance & Assessments',
       '/coach/videos': 'Video Reviews',
       '/coach/workload': 'Workload Monitoring',
-      '/coach/messages': 'Coach Feedback',
+      '/coach/messages': 'Messages',
       '/coach/notes': 'Private Notes',
       '/coach/settings': 'Coach Settings',
     }[path] || 'Coach Workspace');
@@ -669,12 +694,28 @@ export function CoachWorkspace({ path, navigate }) {
           </Card>
         </div>}
 
-        {path === '/coach/messages' && <Card title="Coach feedback" eyebrow="ASSIGNED ATHLETES">
+        {path === '/coach/messages' && <Card title="Messages" eyebrow="ASSIGNED ATHLETES">
           {!trainingAvailable
-            ? <EmptyState title="Feedback unavailable" copy="Coach feedback could not be loaded. Please try again or contact an administrator." />
-            : feedback.length === 0
-              ? <EmptyState title="No feedback recorded" copy="Feedback you send from an assigned athlete profile will appear here." />
-              : <div className="portal-record-list">{feedback.map((item) => <article className="portal-record" key={item.id}><span className="portal-eyebrow">{roster.find((athlete) => athlete.id === item.athlete_id)?.name || 'Assigned athlete'}</span><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></article>)}</div>}
+            ? <EmptyState title="Messages unavailable" copy="Coach messages could not be loaded. Please try again or contact an administrator." />
+            : roster.length === 0
+              ? <EmptyState title="No assigned athletes" copy="Conversations are available for athletes assigned to your coaching account." />
+              : <>
+                <label className="conversation-contact">Athlete<select value={selectedMessageAthleteId} onChange={(event) => setSelectedMessageAthleteId(event.target.value)}>{roster.map((athlete) => <option key={athlete.id} value={athlete.id}>{athlete.name}</option>)}</select></label>
+                <ConversationThread
+                  messages={feedback.filter((message) => message.athlete_id === selectedMessageAthleteId && (isAdmin || message.coach_id === userId))}
+                  currentUserId={userId}
+                  senderName={(message) => message.sender_id === userId
+                    ? profile?.display_name || 'You'
+                    : roster.find((athlete) => athlete.id === message.sender_id)?.name || (isAdmin ? 'Coach' : 'Athlete')}
+                  value={messageDraft}
+                  onChange={setMessageDraft}
+                  onSubmit={onSendConversationMessage}
+                  sending={submitting}
+                  disabled={isAdmin || !selectedMessageAthleteId}
+                  emptyTitle="Start a conversation"
+                  emptyCopy={isAdmin ? 'Messages are read-only for administrator accounts.' : 'Send a message to this assigned athlete. Earlier messages will stay here.'}
+                />
+              </>}
         </Card>}
 
         {['/coach/assessments', '/coach/videos', '/coach/workload', '/coach/notes'].includes(path) && (

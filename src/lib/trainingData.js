@@ -315,9 +315,10 @@ export async function loadAthleteFeedback(athleteId) {
   const client = clientOrThrow();
   const { data, error } = await client
     .from('coach_feedback')
-    .select('id, message, created_at, coach_id')
+    .select('id, message, created_at, sender_id, coach_id, athlete_id')
     .eq('athlete_id', athleteId)
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true });
 
   if (error) {
     if (isTrainingSchemaUnavailable(error)) return { available: false, feedback: [] };
@@ -332,7 +333,7 @@ export async function createCoachFeedback(values) {
   const { data, error } = await client
     .from('coach_feedback')
     .insert(values)
-    .select('id, message, created_at, athlete_id, coach_id')
+    .select('id, message, created_at, sender_id, athlete_id, coach_id')
     .single();
 
   if (error) throw error;
@@ -343,8 +344,9 @@ export async function loadCoachFeedback() {
   const client = clientOrThrow();
   const { data, error } = await client
     .from('coach_feedback')
-    .select('id, message, created_at, athlete_id, coach_id')
-    .order('created_at', { ascending: false });
+    .select('id, message, created_at, sender_id, athlete_id, coach_id')
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true });
 
   if (error) {
     if (isTrainingSchemaUnavailable(error)) return { available: false, feedback: [] };
@@ -352,4 +354,12 @@ export async function loadCoachFeedback() {
   }
 
   return { available: true, feedback: data || [] };
+}
+
+export async function loadAssignedMessagingCoaches() {
+  const client = clientOrThrow();
+  const { data, error } = await client.rpc('subl_list_assigned_messaging_coaches');
+
+  if (error) throw error;
+  return data || [];
 }
