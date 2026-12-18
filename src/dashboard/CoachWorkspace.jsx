@@ -2,10 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity, ArrowDown, ArrowUp, CalendarDays, CheckCircle2, ClipboardCheck, Dumbbell,
   FileVideo, LayoutDashboard, Library, MessageSquare, Plus, Search,
-  Settings, StickyNote, Users, Weight,
+  RefreshCw, Settings, StickyNote, UserPlus, Users, Weight,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
-import { loadCoachAthletes } from '../lib/portalData';
+import {
+  assignExistingAthlete,
+  loadCoachAthletes,
+  updateAssignedAthleteProfile,
+} from '../lib/portalData';
 import { ConversationThread } from './ConversationThread';
 import { AssessmentProgress, summarizeAssessmentResults } from './AssessmentProgress';
 import {
@@ -139,6 +143,7 @@ function formatAssessmentValue(value, unit) {
 
 function safeMessage(error, fallback) {
   if (error?.code === '42501') return 'The database denied this action under its current security policies.';
+  if (error?.code === 'PGRST202') return 'The athlete-management backend functions are not installed yet. Apply the approved database migration and try again.';
   if (error?.code === 'TRAINING_VALIDATION') return error.message;
   if (isTrainingSchemaUnavailable(error)) return 'Training records are unavailable. Check your Supabase configuration or contact an administrator.';
   return error?.message || fallback;
@@ -244,7 +249,15 @@ export function CoachWorkspace({ path, navigate }) {
   const [success, setSuccess] = useState('');
   const [search, setSearch] = useState('');
   const [rosterPositionFilter, setRosterPositionFilter] = useState('all');
+  const [rosterSchoolFilter, setRosterSchoolFilter] = useState('all');
+  const [rosterGraduationYearFilter, setRosterGraduationYearFilter] = useState('all');
   const [rosterStatusFilter, setRosterStatusFilter] = useState('all');
+  const [rosterRefreshToken, setRosterRefreshToken] = useState(0);
+  const [assignmentPanelOpen, setAssignmentPanelOpen] = useState(false);
+  const [assignmentAthleteId, setAssignmentAthleteId] = useState('');
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileDraft, setProfileDraft] = useState(null);
+  const [profileDraftError, setProfileDraftError] = useState('');
   const [exerciseSearch, setExerciseSearch] = useState('');
   const [exerciseDepartment, setExerciseDepartment] = useState('all');
   const [exerciseCategory, setExerciseCategory] = useState('all');
@@ -269,11 +282,13 @@ export function CoachWorkspace({ path, navigate }) {
     async function load() {
       setLoading(true);
       setError('');
+      setSuccess('');
       setAssessmentDataError('');
       try {
         const athletes = await loadCoachAthletes(userId, role);
         if (!active) return;
         setRoster(athletes);
+        if (path === '/coach/athletes' && rosterRefreshToken > 0) setSuccess('Roster refreshed.');
         if (path === '/coach/messages') {
           setSelectedMessageAthleteId((current) => athletes.some((athlete) => athlete.id === current)
             ? current
@@ -361,7 +376,7 @@ export function CoachWorkspace({ path, navigate }) {
 
     load();
     return () => { active = false; };
-  }, [userId, role, path, athleteId]);
+  }, [userId, role, path, athleteId, rosterRefreshToken]);
 
   useEffect(() => {
     if (path !== '/coach/assessments' || !selectedAssessmentAthleteId) {
@@ -409,6 +424,76 @@ export function CoachWorkspace({ path, navigate }) {
     } catch (actionError) {
       setError(safeMessage(actionError, 'The requested change could not be saved. Please try again.'));
       return false;
+    } finally {
+      submissionLock.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function onUpdateAthleteProfile(event) {
+    event.preventDefault();
+    const assignedAthlete = roster.find((athlete) => athlete.id === athleteId);
+    if (role !== 'coach' || !assignedAthlete || !profileDraft) {
+      setError('Only a coach viewing an athlete in their assigned roster can edit this profile.');
+      return;
+    }
+
+    const graduationYearText = profileDraft.graduation_year.trim();
+    const graduationYear = Number(graduationYearText);
+    if (graduationYearText && (!/^\d{4}$/.test(graduationYearText) || graduationYear < 2000 || graduationYear > 2100)) {
+      setProfileDraftError('Enter a four-digit graduation year from 2000 to 2100.');
+      return;
+    }
+
+    setProfileDraftError('');
+    await submitAction(async () => {
+      const savedProfile = await updateAssignedAthleteProfile(assignedAthlete.id, {
+        ...profileDraft,
+        graduation_year: graduationYearText ? graduationYear : null,
+      });
+      setRoster((current) => current.map((athlete) => (
+        athlete.id === assignedAthlete.id ? { ...athlete, ...savedProfile } : athlete
+      )));
+      setProfileDraft({
+        ...savedProfile,
+        graduation_year: savedProfile.graduation_year?.toString() || '',
+      });
+      setProfileEditorOpen(false);
+    }, `${assignedAthlete.name}'s profile was updated.`);
+  }
+
+  async function onAssignExistingAthlete(event) {
+    event.preventDefault();
+    if (role !== 'coach') {
+      setError('Only coach accounts can assign athletes.');
+      return;
+    }
+    const requestedAthleteId = assignmentAthleteId.trim();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedAthleteId)) {
+      setError('Enter a valid existing athlete profile UUID.');
+      return;
+    }
+    if (submissionLock.current) return;
+
+    submissionLock.current = true;
+    setSubmitting(true);
+    setError('');
+    setSuccess('');
+    let assignmentSaved = false;
+    try {
+      const result = await assignExistingAthlete(requestedAthleteId);
+      assignmentSaved = true;
+      const refreshedRoster = await loadCoachAthletes(userId, role);
+      setRoster(refreshedRoster);
+      setAssignmentPanelOpen(false);
+      setAssignmentAthleteId('');
+      setSuccess(result.already_assigned
+        ? 'This athlete was already assigned. The roster has been refreshed.'
+        : 'Athlete assigned. The roster has been refreshed.');
+    } catch (assignmentError) {
+      setError(assignmentSaved
+        ? `The assignment was saved, but the roster could not be refreshed. ${safeMessage(assignmentError, 'Refresh the roster to confirm the assignment.')}`
+        : safeMessage(assignmentError, 'The athlete could not be assigned. Please try again.'));
     } finally {
       submissionLock.current = false;
       setSubmitting(false);
@@ -742,6 +827,8 @@ export function CoachWorkspace({ path, navigate }) {
     .sort((left, right) => right.timestamp - left.timestamp)
     .slice(0, 10);
   const positionOptions = [...new Set(roster.flatMap((athlete) => [athlete.primary_position, athlete.secondary_position]).filter(Boolean))].sort();
+  const schoolOptions = [...new Set(roster.map((athlete) => athlete.school?.trim()).filter(Boolean))].sort((left, right) => left.localeCompare(right));
+  const graduationYearOptions = [...new Set(roster.map((athlete) => athlete.graduation_year).filter(Boolean))].sort((left, right) => Number(right) - Number(left));
   const rosterWithMetrics = roster.map((athlete) => ({ athlete, metrics: athleteWorkoutSummaries.get(athlete.id) }));
   const filteredRoster = rosterWithMetrics.filter(({ athlete, metrics }) => {
     const searchable = `${athlete.name} ${athlete.school || ''} ${athlete.primary_position || ''} ${athlete.secondary_position || ''}`.toLowerCase();
@@ -749,13 +836,16 @@ export function CoachWorkspace({ path, navigate }) {
     const matchesPosition = rosterPositionFilter === 'all'
       || athlete.primary_position === rosterPositionFilter
       || athlete.secondary_position === rosterPositionFilter;
+    const matchesSchool = rosterSchoolFilter === 'all' || athlete.school?.trim() === rosterSchoolFilter;
+    const matchesGraduationYear = rosterGraduationYearFilter === 'all'
+      || String(athlete.graduation_year) === rosterGraduationYearFilter;
     const matchesStatus = rosterStatusFilter === 'all'
       || (rosterStatusFilter === 'All assigned complete' && metrics.allAssignedComplete)
       || (rosterStatusFilter === 'Incomplete workouts' && metrics.incomplete)
       || (rosterStatusFilter === 'No recent training' && metrics.noRecentTraining)
       || (rosterStatusFilter === 'Recently returned' && metrics.recentlyReturned)
       || (rosterStatusFilter === 'No assigned workouts' && metrics.assignedCount === 0);
-    return matchesSearch && matchesPosition && matchesStatus;
+    return matchesSearch && matchesPosition && matchesSchool && matchesGraduationYear && matchesStatus;
   });
   const currentAthlete = roster.find((athlete) => athlete.id === athleteId);
   const currentAthleteWorkoutSummary = currentAthlete ? athleteWorkoutSummaries.get(currentAthlete.id) : null;
@@ -849,12 +939,26 @@ export function CoachWorkspace({ path, navigate }) {
           {!trainingAvailable && <div className="portal-alert error" role="alert">Workout assignment or completion data is unavailable.</div>}
         </div>}
 
-        {path === '/coach/athletes' && <Card title={`${filteredRoster.length} ${isAdmin ? 'athletes' : 'assigned athletes'}`} eyebrow="AUTHORIZED ROSTER">
+        {path === '/coach/athletes' && <Card title={`${filteredRoster.length} ${isAdmin ? 'athletes' : 'assigned athletes'}`} eyebrow="AUTHORIZED ROSTER" action={<div className="coach-roster-actions">
+          {!isAdmin && role === 'coach' && <button className="secondary-action" type="button" onClick={() => setAssignmentPanelOpen((open) => !open)}><UserPlus /> Assign existing athlete</button>}
+          <button className="secondary-action" type="button" onClick={() => setRosterRefreshToken((token) => token + 1)} disabled={loading}><RefreshCw /> {loading ? 'Refreshing…' : 'Refresh roster'}</button>
+        </div>}>
           {analyticsError && <div className="portal-alert error" role="alert">{analyticsError}</div>}
-          <div className="coach-analytics-filters">
+          {assignmentPanelOpen && !isAdmin && role === 'coach' && <div className="coach-management-notice">
+            <div><strong>Assign an existing athlete</strong><p>Enter a known athlete profile UUID. The trusted database function verifies the athlete role, uses your signed-in coach identity, and safely handles duplicates. Unassigned athlete discovery is not available in the current client.</p></div>
+            <button className="secondary-action" type="button" onClick={() => setAssignmentPanelOpen(false)}>Close</button>
+            <form className="portal-stack-form coach-assignment-form" onSubmit={onAssignExistingAthlete}>
+              <label>Existing athlete profile UUID<input value={assignmentAthleteId} onChange={(event) => setAssignmentAthleteId(event.target.value)} maxLength="36" pattern="[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" required /></label>
+              <button className="primary-action" type="submit" disabled={submitting || !assignmentAthleteId.trim()}>{submitting ? 'Assigning…' : 'Assign athlete'}</button>
+            </form>
+          </div>}
+          <div className="coach-analytics-filters coach-roster-filters">
             <label className="portal-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, position, or school" /></label>
             <label>Position<select value={rosterPositionFilter} onChange={(event) => setRosterPositionFilter(event.target.value)}><option value="all">All positions</option>{positionOptions.map((position) => <option key={position} value={position}>{position}</option>)}</select></label>
+            <label>School<select value={rosterSchoolFilter} onChange={(event) => setRosterSchoolFilter(event.target.value)}><option value="all">All schools</option>{schoolOptions.map((school) => <option key={school} value={school}>{school}</option>)}</select></label>
+            <label>Graduation year<select value={rosterGraduationYearFilter} onChange={(event) => setRosterGraduationYearFilter(event.target.value)}><option value="all">All years</option>{graduationYearOptions.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
             <label>Training status<select value={rosterStatusFilter} onChange={(event) => setRosterStatusFilter(event.target.value)}><option value="all">All statuses</option>{['All assigned complete', 'Incomplete workouts', 'No recent training', 'Recently returned', 'No assigned workouts'].map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
+            <button className="card-link coach-clear-filters" type="button" onClick={() => { setSearch(''); setRosterPositionFilter('all'); setRosterSchoolFilter('all'); setRosterGraduationYearFilter('all'); setRosterStatusFilter('all'); }}>Clear filters</button>
           </div>
           {filteredRoster.length === 0
             ? <EmptyState title={roster.length ? 'No athletes match' : 'No athletes available'} copy={roster.length ? 'Adjust the search or filters to find an athlete.' : 'This roster is limited to athletes visible under your current account permissions.'} />
@@ -881,6 +985,35 @@ export function CoachWorkspace({ path, navigate }) {
                 {analyticsError && <div className="portal-alert error coach-analytics-span" role="alert">{analyticsError}</div>}
                 <Card title="Assessment development" eyebrow="ATHLETIC · BASEBALL · PITCHING" className="coach-analytics-span">
                   <AssessmentProgress results={currentAthleteResults} error={analyticsError} />
+                </Card>
+                <Card title="Athlete profile" eyebrow="PROFILE DETAILS" action={!isAdmin && role === 'coach' && <button className="secondary-action" type="button" onClick={() => {
+                  setProfileDraft({
+                    primary_position: currentAthlete.primary_position || '',
+                    secondary_position: currentAthlete.secondary_position || '',
+                    school: currentAthlete.school || '',
+                    graduation_year: currentAthlete.graduation_year?.toString() || '',
+                    competition_level: currentAthlete.competition_level || '',
+                    training_goals: currentAthlete.training_goals || '',
+                  });
+                  setProfileDraftError('');
+                  setProfileEditorOpen((open) => !open);
+                }}>{profileEditorOpen ? 'Close editor' : 'Edit profile'}</button>}>
+                  <AthleteDetails athlete={currentAthlete} />
+                  {profileEditorOpen && !isAdmin && role === 'coach' && <div className="coach-profile-editor">
+                    <p className="portal-hint">Only assigned athletes can be edited. The database function and existing field-guard trigger enforce this restriction.</p>
+                    <form className="portal-stack-form" onSubmit={onUpdateAthleteProfile}>
+                      <div className="portal-form-grid">
+                        <label>Primary position<input maxLength="80" value={profileDraft?.primary_position || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, primary_position: event.target.value })); setProfileDraftError(''); }} /></label>
+                        <label>Secondary position<input maxLength="80" value={profileDraft?.secondary_position || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, secondary_position: event.target.value })); setProfileDraftError(''); }} /></label>
+                        <label>School<input maxLength="160" value={profileDraft?.school || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, school: event.target.value })); setProfileDraftError(''); }} /></label>
+                        <label>Graduation year<input type="number" min="2000" max="2100" step="1" value={profileDraft?.graduation_year || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, graduation_year: event.target.value })); setProfileDraftError(''); }} /></label>
+                        <label className="wide">Competition level<input maxLength="100" value={profileDraft?.competition_level || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, competition_level: event.target.value })); setProfileDraftError(''); }} /></label>
+                        <label className="wide">Training goals<textarea rows="4" maxLength="2000" value={profileDraft?.training_goals || ''} onChange={(event) => { setProfileDraft((draft) => ({ ...draft, training_goals: event.target.value })); setProfileDraftError(''); }} /></label>
+                      </div>
+                      {profileDraftError && <div className="portal-alert error" role="alert">{profileDraftError}</div>}
+                      <div className="portal-form-actions"><button className="primary-action" type="submit" disabled={submitting}>{submitting ? 'Saving…' : 'Save profile'}</button><button className="secondary-action" type="button" onClick={() => { setProfileEditorOpen(false); setProfileDraft(null); setProfileDraftError(''); }}>Discard changes</button></div>
+                    </form>
+                  </div>}
                 </Card>
                 <Card title="Workout completion history" eyebrow="ASSIGNMENTS AND COMPLETIONS">
                   {!trainingAvailable

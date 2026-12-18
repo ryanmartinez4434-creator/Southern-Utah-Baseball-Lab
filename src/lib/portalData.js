@@ -61,6 +61,36 @@ export async function saveAthleteProfile(userId, values, existingProfile) {
   return data;
 }
 
+export async function updateAssignedAthleteProfile(athleteId, values) {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('subl_update_assigned_athlete_profile', {
+    p_athlete_id: athleteId,
+    p_primary_position: values.primary_position ?? null,
+    p_secondary_position: values.secondary_position ?? null,
+    p_school: values.school ?? null,
+    p_graduation_year: values.graduation_year ?? null,
+    p_competition_level: values.competition_level ?? null,
+    p_training_goals: values.training_goals ?? null,
+  });
+
+  if (error) throw error;
+  const profile = Array.isArray(data) ? data[0] : data;
+  if (!profile) throw new Error('The athlete profile was not returned after saving.');
+  return profile;
+}
+
+export async function assignExistingAthlete(athleteId) {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('subl_assign_existing_athlete', {
+    p_athlete_id: athleteId,
+  });
+
+  if (error) throw error;
+  const assignment = Array.isArray(data) ? data[0] : data;
+  if (!assignment) throw new Error('The assignment result was not returned.');
+  return assignment;
+}
+
 async function loadProfilesByIds(client, athleteIds) {
   if (athleteIds.length === 0) return [];
 
