@@ -7,6 +7,12 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { loadCoachAthletes } from '../lib/portalData';
 import { ConversationThread } from './ConversationThread';
+import { AssessmentProgress } from './AssessmentProgress';
+import {
+  createAssessmentResult,
+  loadAssessmentDefinitions,
+  loadCoachAssessmentResults,
+} from '../lib/assessmentData';
 import {
   addWorkoutExercise,
   assignWorkout,
@@ -44,6 +50,11 @@ const departments = [
   ['hitting', 'Hitting Development'],
   ['athletic_performance', 'Athletic Performance'],
 ];
+
+function localDateValue() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 function safeMessage(error, fallback) {
   if (error?.code === '42501') return 'The database denied this action under its current security policies.';
@@ -134,6 +145,15 @@ export function CoachWorkspace({ path, navigate }) {
   const [workoutExerciseDrafts, setWorkoutExerciseDrafts] = useState({});
   const [workoutExercisesLoading, setWorkoutExercisesLoading] = useState(false);
   const [feedback, setFeedback] = useState([]);
+  const [assessmentDefinitions, setAssessmentDefinitions] = useState([]);
+  const [assessmentResults, setAssessmentResults] = useState([]);
+  const [selectedAssessmentAthleteId, setSelectedAssessmentAthleteId] = useState('');
+  const [assessmentResultsLoading, setAssessmentResultsLoading] = useState(false);
+  const [assessmentDataError, setAssessmentDataError] = useState('');
+  const [assessmentFormError, setAssessmentFormError] = useState('');
+  const [assessmentSaving, setAssessmentSaving] = useState(false);
+  const assessmentSavingLock = useRef(false);
+  const [assessmentForm, setAssessmentForm] = useState({ assessment_id: '', value: '', assessed_at: localDateValue(), notes: '' });
   const [selectedMessageAthleteId, setSelectedMessageAthleteId] = useState('');
   const [messageDraft, setMessageDraft] = useState('');
   const [trainingAvailable, setTrainingAvailable] = useState(true);
@@ -165,6 +185,7 @@ export function CoachWorkspace({ path, navigate }) {
     async function load() {
       setLoading(true);
       setError('');
+      setAssessmentDataError('');
       try {
         const athletes = await loadCoachAthletes(userId, role);
         if (!active) return;
@@ -173,6 +194,21 @@ export function CoachWorkspace({ path, navigate }) {
           setSelectedMessageAthleteId((current) => athletes.some((athlete) => athlete.id === current)
             ? current
             : athletes[0]?.id || '');
+        }
+        if (path === '/coach/assessments') {
+          const definitions = await loadAssessmentDefinitions();
+          if (!active) return;
+          const activeDefinitions = definitions.filter((definition) => definition.is_active);
+          setAssessmentDefinitions(definitions);
+          setSelectedAssessmentAthleteId((current) => athletes.some((athlete) => athlete.id === current)
+            ? current
+            : athletes[0]?.id || '');
+          setAssessmentForm((current) => ({
+            ...current,
+            assessment_id: activeDefinitions.some((definition) => definition.id === current.assessment_id)
+              ? current.assessment_id
+              : activeDefinitions[0]?.id || '',
+          }));
         }
 
         const needsTraining = path === '/coach'
@@ -210,8 +246,12 @@ export function CoachWorkspace({ path, navigate }) {
         );
       } catch (loadError) {
         if (active) {
-          setTrainingAvailable(false);
-          setError(safeMessage(loadError, 'Coach data could not be loaded. Please try again.'));
+          if (path === '/coach/assessments') {
+            setAssessmentDataError(safeMessage(loadError, 'Assessment data could not be loaded. Please try again.'));
+          } else {
+            setTrainingAvailable(false);
+            setError(safeMessage(loadError, 'Coach data could not be loaded. Please try again.'));
+          }
         }
       } finally {
         if (active) setLoading(false);
@@ -221,6 +261,22 @@ export function CoachWorkspace({ path, navigate }) {
     load();
     return () => { active = false; };
   }, [userId, role, path, athleteId]);
+
+  useEffect(() => {
+    if (path !== '/coach/assessments' || !selectedAssessmentAthleteId) {
+      setAssessmentResults([]);
+      setAssessmentResultsLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAssessmentResultsLoading(true);
+    setAssessmentDataError('');
+    loadCoachAssessmentResults(selectedAssessmentAthleteId)
+      .then((results) => active && setAssessmentResults(results))
+      .catch((loadError) => active && setAssessmentDataError(safeMessage(loadError, 'Assessment history could not be loaded.')))
+      .finally(() => active && setAssessmentResultsLoading(false));
+    return () => { active = false; };
+  }, [path, selectedAssessmentAthleteId]);
 
   useEffect(() => {
     if (!selectedWorkoutId || path !== '/coach/workout-builder') {
@@ -456,6 +512,44 @@ export function CoachWorkspace({ path, navigate }) {
       setFeedback((current) => [...current, created]);
       setMessageDraft('');
     }, 'Message sent to the athlete.');
+  }
+
+  async function onRecordAssessment(event) {
+    event.preventDefault();
+    if (assessmentSavingLock.current || !selectedAssessmentAthleteId) return;
+    const definition = assessmentDefinitions.find((item) => item.id === assessmentForm.assessment_id && item.is_active);
+    if (!definition) {
+      setAssessmentFormError('Choose an active assessment.');
+      return;
+    }
+    assessmentSavingLock.current = true;
+    setAssessmentSaving(true);
+    setAssessmentFormError('');
+    setAssessmentDataError('');
+    setSuccess('');
+    try {
+      const created = await createAssessmentResult({
+        athlete_id: selectedAssessmentAthleteId,
+        assessment_id: definition.id,
+        value: Number(assessmentForm.value),
+        measurement_unit: definition.measurement_unit,
+        assessed_at: assessmentForm.assessed_at,
+        recorded_by: userId,
+        notes: assessmentForm.notes.trim() || null,
+      });
+      setAssessmentResults((current) => [...current, created].sort((left, right) => (
+        left.assessed_at.localeCompare(right.assessed_at)
+        || left.created_at.localeCompare(right.created_at)
+        || left.id.localeCompare(right.id)
+      )));
+      setAssessmentForm((current) => ({ ...current, value: '', notes: '' }));
+      setSuccess(`Assessment saved for ${roster.find((athlete) => athlete.id === selectedAssessmentAthleteId)?.name || 'athlete'}.`);
+    } catch (saveError) {
+      setAssessmentFormError(safeMessage(saveError, 'Assessment could not be saved. Please try again.'));
+    } finally {
+      assessmentSavingLock.current = false;
+      setAssessmentSaving(false);
+    }
   }
 
   const isAdmin = role === 'admin';
@@ -718,7 +812,40 @@ export function CoachWorkspace({ path, navigate }) {
               </>}
         </Card>}
 
-        {['/coach/assessments', '/coach/videos', '/coach/workload', '/coach/notes'].includes(path) && (
+        {path === '/coach/assessments' && <div className="assessment-workspace">
+          <Card title="Record assessment" eyebrow="ATHLETE PERFORMANCE">
+            {assessmentDataError && <div className="portal-alert error" role="alert">{assessmentDataError}</div>}
+            {assessmentFormError && <div className="portal-alert error" role="alert">{assessmentFormError}</div>}
+            {roster.length === 0
+              ? <EmptyState title="No assigned athletes" copy="Assessment recording is available for athletes assigned to your coaching account." />
+              : <form className="portal-stack-form assessment-entry-form" onSubmit={onRecordAssessment}>
+                <label>Athlete<select value={selectedAssessmentAthleteId} onChange={(event) => setSelectedAssessmentAthleteId(event.target.value)} required><option value="">Choose athlete</option>{roster.map((athlete) => <option key={athlete.id} value={athlete.id}>{athlete.name}</option>)}</select></label>
+                <label>Assessment<select value={assessmentForm.assessment_id} onChange={(event) => setAssessmentForm((current) => ({ ...current, assessment_id: event.target.value }))} required>
+                  <option value="">Choose assessment</option>
+                  {['athletic_performance', 'baseball_performance', 'pitching'].map((department) => {
+                    const categoryDefinitions = assessmentDefinitions.filter((definition) => definition.is_active && definition.department === department);
+                    return categoryDefinitions.length > 0 && <optgroup key={department} label={department.replaceAll('_', ' ')}>{categoryDefinitions.map((definition) => <option key={definition.id} value={definition.id}>{definition.name} · {definition.measurement_unit}</option>)}</optgroup>;
+                  })}
+                </select></label>
+                {assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id) && <p className="portal-hint assessment-definition-hint">{assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id).description}</p>}
+                <div className="portal-form-grid">
+                  <label>Result ({assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit || 'unit'})<input type="number" min="0" max={assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit === 'percentage' ? '100' : undefined} step={assessmentDefinitions.find((definition) => ['reps', 'pounds'].includes(definition?.measurement_unit)) ? '1' : 'any'} value={assessmentForm.value} onChange={(event) => setAssessmentForm((current) => ({ ...current, value: event.target.value }))} required /></label>
+                  <label>Assessment date<input type="date" value={assessmentForm.assessed_at} onChange={(event) => setAssessmentForm((current) => ({ ...current, assessed_at: event.target.value }))} required /></label>
+                </div>
+                <label>Notes (optional)<textarea rows="3" maxLength="2000" value={assessmentForm.notes} onChange={(event) => setAssessmentForm((current) => ({ ...current, notes: event.target.value }))} /></label>
+                <button className="primary-action" type="submit" disabled={assessmentSaving || !selectedAssessmentAthleteId || !assessmentDefinitions.some((definition) => definition.id === assessmentForm.assessment_id && definition.is_active)}>{assessmentSaving ? 'Saving result…' : 'Save assessment result'}</button>
+              </form>}
+          </Card>
+          <Card title={`${roster.find((athlete) => athlete.id === selectedAssessmentAthleteId)?.name || 'Athlete'} assessment history`} eyebrow="HISTORY AND PERSONAL BESTS">
+            {assessmentDataError
+              ? <div className="portal-alert error" role="alert">{assessmentDataError}</div>
+              : !selectedAssessmentAthleteId
+                ? <EmptyState title="Select an athlete" copy="Choose an assigned athlete to view assessment history." />
+                : <AssessmentProgress results={assessmentResults} loading={assessmentResultsLoading} />}
+          </Card>
+        </div>}
+
+        {['/coach/videos', '/coach/workload', '/coach/notes'].includes(path) && (
           <Card title={pageTitle} eyebrow="NOT CONNECTED">
             <EmptyState title="No records available" copy="The current database schema does not contain assessment, video, workload, or private-note records. No demonstration records are shown as real athlete data." />
           </Card>

@@ -15,6 +15,8 @@ import {
 import { loadAthleteProfile, saveAthleteProfile } from '../lib/portalData';
 import { Card, EmptyState, PageHeading } from './DashboardLayout';
 import { ConversationThread } from './ConversationThread';
+import { AssessmentProgress } from './AssessmentProgress';
+import { loadAthleteAssessmentResults } from '../lib/assessmentData';
 
 const athleteNavItems = [
   { label: 'Overview', path: '/athlete', icon: LayoutDashboard },
@@ -126,6 +128,9 @@ export function AthleteWorkspace({ path, navigate }) {
   const [profile, setProfile] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [assessmentResults, setAssessmentResults] = useState([]);
+  const [assessmentResultsLoading, setAssessmentResultsLoading] = useState(false);
+  const [assessmentResultsError, setAssessmentResultsError] = useState('');
   const [messagingCoaches, setMessagingCoaches] = useState([]);
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [messageDraft, setMessageDraft] = useState('');
@@ -182,6 +187,22 @@ export function AthleteWorkspace({ path, navigate }) {
     }
 
     load();
+    return () => { active = false; };
+  }, [athleteId, path]);
+
+  useEffect(() => {
+    if (!athleteId || !['/athlete/performance', '/athlete/assessments'].includes(path)) {
+      setAssessmentResults([]);
+      setAssessmentResultsLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setAssessmentResultsLoading(true);
+    setAssessmentResultsError('');
+    loadAthleteAssessmentResults(athleteId)
+      .then((results) => active && setAssessmentResults(results))
+      .catch((loadError) => active && setAssessmentResultsError(displayError(loadError, 'Assessment history could not be loaded. Please try again.')))
+      .finally(() => active && setAssessmentResultsLoading(false));
     return () => { active = false; };
   }, [athleteId, path]);
 
@@ -272,7 +293,7 @@ export function AthleteWorkspace({ path, navigate }) {
     : ({
       '/athlete/workouts': 'My Workouts',
       '/athlete/program': 'Training Plan',
-      '/athlete/performance': 'Training History',
+      '/athlete/performance': 'Performance Dashboard',
       '/athlete/assessments': 'Assessments',
       '/athlete/videos': 'Video Review',
       '/athlete/calendar': 'Training Calendar',
@@ -304,8 +325,9 @@ export function AthleteWorkspace({ path, navigate }) {
                 <p className="portal-record-copy">{profile?.training_goals || 'Add your goals so your coach can tailor your work.'}</p>
                 <button className="card-link" onClick={() => navigate('/athlete/profile')}>Review profile</button>
               </Card>
-              <Card title="Performance Assessments" eyebrow="MEASURED PROGRESS">
-                <EmptyState title="No assessment results yet" copy="Your coach will share verified measurements here when assessments are recorded." />
+              <Card title="Performance Assessments" eyebrow="MEASURED PROGRESS" action={<button className="card-link" onClick={() => navigate('/athlete/performance')}>View progress</button>}>
+                <p className="portal-record-copy">Coach-recorded test results, personal bests, and improvement over time.</p>
+                <button className="card-link" onClick={() => navigate('/athlete/assessments')}>View assessment history</button>
               </Card>
             </div>
           </>}
@@ -333,14 +355,24 @@ export function AthleteWorkspace({ path, navigate }) {
           )}
 
           {path === '/athlete/performance' && (
-            <div className="dashboard-grid metric-grid">
-              <Card title="Completed workouts" eyebrow="TRAINING HISTORY"><div className="portal-stat"><strong>{trainingAvailable ? completedCount : '—'}</strong><span>verified completions</span></div></Card>
-              <Card title="Assigned workouts" eyebrow="CURRENT PLAN"><div className="portal-stat"><strong>{trainingAvailable ? assignments.length : '—'}</strong><span>total assignments</span></div></Card>
-              <Card title="Measurements" eyebrow="ASSESSMENTS"><EmptyState title="No measurements recorded" copy="Performance numbers will appear after a coach records an assessment." /></Card>
-              {trainingAvailable
-                ? <Card title="Workout history" eyebrow="COMPLETIONS"><WorkoutList assignments={assignments.filter(completedRecord)} onComplete={markComplete} completingId={completingId} /></Card>
-                : <Card title="Workout history" eyebrow="COMPLETIONS"><TrainingUnavailable /></Card>}
-            </div>
+            <>
+              <Card title="Assessment progress" eyebrow="MEASURED PERFORMANCE">
+                <AssessmentProgress results={assessmentResults} loading={assessmentResultsLoading} error={assessmentResultsError} />
+              </Card>
+              <div className="dashboard-grid metric-grid">
+                <Card title="Completed workouts" eyebrow="TRAINING HISTORY"><div className="portal-stat"><strong>{trainingAvailable ? completedCount : '—'}</strong><span>verified completions</span></div></Card>
+                <Card title="Assigned workouts" eyebrow="CURRENT PLAN"><div className="portal-stat"><strong>{trainingAvailable ? assignments.length : '—'}</strong><span>total assignments</span></div></Card>
+                {trainingAvailable
+                  ? <Card title="Workout history" eyebrow="COMPLETIONS"><WorkoutList assignments={assignments.filter(completedRecord)} onComplete={markComplete} completingId={completingId} /></Card>
+                  : <Card title="Workout history" eyebrow="COMPLETIONS"><TrainingUnavailable /></Card>}
+              </div>
+            </>
+          )}
+
+          {path === '/athlete/assessments' && (
+            <Card title="Assessment history" eyebrow="COACH-RECORDED RESULTS">
+              <AssessmentProgress results={assessmentResults} loading={assessmentResultsLoading} error={assessmentResultsError} />
+            </Card>
           )}
 
           {path === '/athlete/profile' && (
