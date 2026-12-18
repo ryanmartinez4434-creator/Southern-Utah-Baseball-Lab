@@ -51,7 +51,7 @@ export function summarizeAssessmentResults(results) {
   });
 }
 
-function TrendChart({ results, name }) {
+function TrendChart({ results, name, higherIsBetter }) {
   const values = results.map((result) => Number(result.value));
   const minimum = Math.min(...values);
   const maximum = Math.max(...values);
@@ -64,12 +64,18 @@ function TrendChart({ results, name }) {
 
   return (
     <div className="assessment-chart-wrap">
-      <svg className="assessment-chart" viewBox="0 0 600 150" role="img" aria-label={`${name} history trend`}>
+      <svg className="assessment-chart" viewBox="0 0 600 150" role="img" aria-label={`${name} history trend; points are colored by change from the previous result`}>
         <line x1="20" y1="121" x2="580" y2="121" />
         <path className="assessment-chart-line" d={path} />
-        {points.map((point, index) => <circle key={`${results[index].id}-point`} cx={point.x} cy={point.y} r="4" />)}
+        {points.map((point, index) => {
+          const previousValue = values[index - 1];
+          const change = index === 0 ? 0 : (values[index] - previousValue) * (higherIsBetter ? 1 : -1);
+          const state = change > 0 ? 'improved' : change < 0 ? 'regressed' : 'neutral';
+          return <circle className={`assessment-chart-point ${state}`} key={`${results[index].id}-point`} cx={point.x} cy={point.y} r="5" />;
+        })}
       </svg>
       <div className="assessment-chart-dates"><span>{formatDate(results[0].assessed_at)}</span><span>{formatDate(results[results.length - 1].assessed_at)}</span></div>
+      <div className="assessment-chart-legend" aria-label="Assessment change legend"><span><i className="improved" />Improvement</span><span><i className="regressed" />Regression</span><span><i className="neutral" />First or unchanged</span></div>
     </div>
   );
 }
@@ -108,7 +114,7 @@ function AssessmentCard({ group }) {
         <div><span>Previous</span><strong>{previous ? formatValue(previous.value, previous.measurement_unit) : '—'}</strong><small>{previous ? formatDate(previous.assessed_at) : 'No earlier result'}</small></div>
         <div><span>Total improvement</span><strong className={change > 0 ? 'assessment-improved' : ''}>{improvement}</strong><small>{assessment.higher_is_better ? 'Higher is better' : 'Lower is better'}</small></div>
       </div>
-      {results.length > 1 && <TrendChart results={results} name={assessment.name} />}
+      {results.length > 1 && <TrendChart results={results} name={assessment.name} higherIsBetter={assessment.higher_is_better} />}
       <details className="assessment-history">
         <summary>Assessment history <span>{results.length}</span></summary>
         <ol>{[...results].reverse().map((result) => (

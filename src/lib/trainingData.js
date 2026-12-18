@@ -71,7 +71,11 @@ export async function loadCoachTrainingSummary(athleteIds) {
   const { data, error } = await client
     .from('training_assignments')
     .select(`
+      id,
       athlete_id,
+      assigned_at,
+      due_date,
+      workout:training_workouts (title),
       completion:training_completions (id, completed_at)
     `)
     .in('athlete_id', athleteIds);
@@ -340,13 +344,17 @@ export async function createCoachFeedback(values) {
   return data;
 }
 
-export async function loadCoachFeedback() {
+export async function loadCoachFeedback(athleteIds) {
+  if (Array.isArray(athleteIds) && athleteIds.length === 0) return { available: true, feedback: [] };
   const client = clientOrThrow();
-  const { data, error } = await client
+  let query = client
     .from('coach_feedback')
     .select('id, message, created_at, sender_id, athlete_id, coach_id')
     .order('created_at', { ascending: true })
     .order('id', { ascending: true });
+
+  if (Array.isArray(athleteIds)) query = query.in('athlete_id', athleteIds);
+  const { data, error } = await query;
 
   if (error) {
     if (isTrainingSchemaUnavailable(error)) return { available: false, feedback: [] };

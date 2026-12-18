@@ -52,6 +52,21 @@ async function loadAssessmentResults(athleteId) {
   return data || [];
 }
 
+export async function loadCoachAssessmentResultsForAthletes(athleteIds) {
+  if (athleteIds.length === 0) return [];
+  const client = clientOrThrow();
+  const { data, error } = await client
+    .from('performance_assessment_results')
+    .select(assessmentResultSelection)
+    .in('athlete_id', athleteIds)
+    .order('assessed_at', { ascending: true })
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (error) throw error;
+  return data || [];
+}
+
 export async function loadAthleteAssessmentResults(athleteId) {
   return loadAssessmentResults(athleteId);
 }
