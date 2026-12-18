@@ -9,7 +9,7 @@ const departmentLabels = {
 };
 
 function formatValue(value, unit) {
-  const maximumFractionDigits = unit === 'reps' || unit === 'pounds' ? 0 : 2;
+  const maximumFractionDigits = unit === 'reps' ? 0 : 3;
   return `${Number(value).toLocaleString(undefined, { maximumFractionDigits })} ${unit}`;
 }
 

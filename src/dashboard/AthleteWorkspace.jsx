@@ -69,6 +69,11 @@ function displayDateTime(value) {
   return new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+function displayAssessmentValue(value, unit) {
+  const maximumFractionDigits = unit === 'reps' ? 0 : 3;
+  return `${Number(value).toLocaleString(undefined, { maximumFractionDigits })} ${unit}`;
+}
+
 function StateMessage({ error, success }) {
   if (error) return <div className="portal-alert error" role="alert">{error}</div>;
   if (success) return <div className="portal-alert success" role="status">{success}</div>;
@@ -327,7 +332,7 @@ export function AthleteWorkspace({ path, navigate }) {
   const recentAssessmentRecords = assessmentResults.map((result) => ({
     id: `assessment-${result.id}`,
     title: result.assessment?.name || 'Assessment recorded',
-    detail: `${result.value} ${result.measurement_unit}`,
+    detail: displayAssessmentValue(result.value, result.measurement_unit),
     date: result.assessed_at,
     timestamp: new Date(`${result.assessed_at}T12:00:00`).getTime(),
     type: 'Assessment',

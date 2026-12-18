@@ -522,6 +522,25 @@ export function CoachWorkspace({ path, navigate }) {
       setAssessmentFormError('Choose an active assessment.');
       return;
     }
+    const rawValue = assessmentForm.value.trim();
+    const resultValue = Number(rawValue);
+    if (!rawValue || !Number.isFinite(resultValue) || resultValue < 0 || resultValue > 999999999.999) {
+      setAssessmentFormError('Enter a valid nonnegative result with no more than three decimal places.');
+      return;
+    }
+    const decimalDigits = rawValue.split('.')[1]?.length || 0;
+    if (decimalDigits > 3) {
+      setAssessmentFormError('Results can include up to three decimal places.');
+      return;
+    }
+    if (definition.measurement_unit === 'reps' && !Number.isInteger(resultValue)) {
+      setAssessmentFormError('Rep-based assessments must be entered as a whole number.');
+      return;
+    }
+    if (definition.measurement_unit === 'percentage' && resultValue > 100) {
+      setAssessmentFormError('Percentage results must be between 0 and 100.');
+      return;
+    }
     assessmentSavingLock.current = true;
     setAssessmentSaving(true);
     setAssessmentFormError('');
@@ -531,7 +550,7 @@ export function CoachWorkspace({ path, navigate }) {
       const created = await createAssessmentResult({
         athlete_id: selectedAssessmentAthleteId,
         assessment_id: definition.id,
-        value: Number(assessmentForm.value),
+        value: resultValue,
         measurement_unit: definition.measurement_unit,
         assessed_at: assessmentForm.assessed_at,
         recorded_by: userId,
@@ -829,7 +848,7 @@ export function CoachWorkspace({ path, navigate }) {
                 </select></label>
                 {assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id) && <p className="portal-hint assessment-definition-hint">{assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id).description}</p>}
                 <div className="portal-form-grid">
-                  <label>Result ({assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit || 'unit'})<input type="number" min="0" max={assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit === 'percentage' ? '100' : undefined} step={assessmentDefinitions.find((definition) => ['reps', 'pounds'].includes(definition?.measurement_unit)) ? '1' : 'any'} value={assessmentForm.value} onChange={(event) => setAssessmentForm((current) => ({ ...current, value: event.target.value }))} required /></label>
+                  <label>Result ({assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit || 'unit'})<input type="number" min="0" max={assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit === 'percentage' ? '100' : '999999999.999'} step={assessmentDefinitions.find((definition) => definition.id === assessmentForm.assessment_id)?.measurement_unit === 'reps' ? '1' : '0.001'} value={assessmentForm.value} onChange={(event) => setAssessmentForm((current) => ({ ...current, value: event.target.value }))} required /></label>
                   <label>Assessment date<input type="date" value={assessmentForm.assessed_at} onChange={(event) => setAssessmentForm((current) => ({ ...current, assessed_at: event.target.value }))} required /></label>
                 </div>
                 <label>Notes (optional)<textarea rows="3" maxLength="2000" value={assessmentForm.notes} onChange={(event) => setAssessmentForm((current) => ({ ...current, notes: event.target.value }))} /></label>
