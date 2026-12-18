@@ -338,7 +338,7 @@ export function CoachWorkspace({ path, navigate }) {
         setWorkouts(workoutResult.workouts);
         setExercises(exerciseResult.exercises);
         setExerciseDetailsAvailable(exerciseResult.detailsAvailable !== false);
-        setFeedback(feedbackResult.feedback);
+        if (path === '/coach/messages') setFeedback(feedbackResult.feedback);
         setTrainingAvailable(
           trainingSummary.available
           && workoutResult.available
