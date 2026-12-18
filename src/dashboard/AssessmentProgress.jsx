@@ -39,6 +39,18 @@ function groupResults(results) {
   }));
 }
 
+export function summarizeAssessmentResults(results) {
+  return groupResults(results).map(({ assessment, results: history }) => {
+    const latest = history[history.length - 1];
+    const personalBest = history.reduce((best, result) => (
+      assessment.higher_is_better
+        ? Number(result.value) > Number(best.value) ? result : best
+        : Number(result.value) < Number(best.value) ? result : best
+    ));
+    return { assessment, history, latest, personalBest, isLatestPersonalBest: Number(latest.value) === Number(personalBest.value) };
+  });
+}
+
 function TrendChart({ results, name }) {
   const values = results.map((result) => Number(result.value));
   const minimum = Math.min(...values);
@@ -114,7 +126,7 @@ function AssessmentCard({ group }) {
 export function AssessmentProgress({ results, loading = false, error = '' }) {
   if (loading) return <div className="portal-loading" role="status">Loading assessment history…</div>;
   if (error) return <div className="portal-alert error" role="alert">{error}</div>;
-  const groups = groupResults(results);
+  const groups = summarizeAssessmentResults(results).map(({ assessment, history }) => ({ assessment, results: history }));
   if (groups.length === 0) {
     return <EmptyState title="No assessment results yet" copy="Coach-recorded performance results will appear here as your history grows." />;
   }
@@ -123,10 +135,14 @@ export function AssessmentProgress({ results, loading = false, error = '' }) {
     left.assessment.department.localeCompare(right.assessment.department)
     || left.assessment.name.localeCompare(right.assessment.name)
   ));
+  const departmentGroups = [...new Set(orderedGroups.map((group) => group.assessment.department))];
 
   return (
     <div className="assessment-progress-list">
-      {orderedGroups.map((group) => <AssessmentCard key={group.assessment.id} group={group} />)}
+      {departmentGroups.map((department) => <section className="assessment-category" key={department}>
+        <h3>{departmentLabels[department] || department}</h3>
+        {orderedGroups.filter((group) => group.assessment.department === department).map((group) => <AssessmentCard key={group.assessment.id} group={group} />)}
+      </section>)}
     </div>
   );
 }

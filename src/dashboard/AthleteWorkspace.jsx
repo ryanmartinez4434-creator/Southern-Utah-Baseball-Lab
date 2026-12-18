@@ -16,7 +16,9 @@ import { loadAthleteProfile, saveAthleteProfile } from '../lib/portalData';
 import { Card, EmptyState, PageHeading } from './DashboardLayout';
 import { ConversationThread } from './ConversationThread';
 import { AssessmentProgress } from './AssessmentProgress';
+import { summarizeAssessmentResults } from './AssessmentProgress';
 import { loadAthleteAssessmentResults } from '../lib/assessmentData';
+import './athlete-dashboard.css';
 
 const athleteNavItems = [
   { label: 'Overview', path: '/athlete', icon: LayoutDashboard },
@@ -57,6 +59,16 @@ function completedRecord(assignment) {
     : assignment.completion || null;
 }
 
+function displayDate(value) {
+  if (!value) return '';
+  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function displayDateTime(value) {
+  if (!value) return '';
+  return new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 function StateMessage({ error, success }) {
   if (error) return <div className="portal-alert error" role="alert">{error}</div>;
   if (success) return <div className="portal-alert success" role="status">{success}</div>;
@@ -72,9 +84,9 @@ function TrainingUnavailable() {
   );
 }
 
-function WorkoutList({ assignments, onComplete, completingId }) {
+function WorkoutList({ assignments, onComplete, completingId, emptyTitle = 'No workouts assigned', emptyCopy = 'Your coach has not assigned a workout yet.' }) {
   if (assignments.length === 0) {
-    return <EmptyState title="No workouts assigned" copy="Your coach has not assigned a workout yet." />;
+    return <EmptyState title={emptyTitle} copy={emptyCopy} />;
   }
 
   return (
@@ -128,10 +140,12 @@ export function AthleteWorkspace({ path, navigate }) {
   const [profile, setProfile] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [messagingCoaches, setMessagingCoaches] = useState([]);
+  const [messagingAvailable, setMessagingAvailable] = useState(true);
+  const [messagingError, setMessagingError] = useState('');
   const [assessmentResults, setAssessmentResults] = useState([]);
   const [assessmentResultsLoading, setAssessmentResultsLoading] = useState(false);
   const [assessmentResultsError, setAssessmentResultsError] = useState('');
-  const [messagingCoaches, setMessagingCoaches] = useState([]);
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -156,10 +170,6 @@ export function AthleteWorkspace({ path, navigate }) {
           loadAthleteProfile(athleteId),
           loadAthleteAssignments(athleteId),
         ]);
-        const [feedbackResult, coaches] = path === '/athlete/messages'
-          ? await Promise.all([loadAthleteFeedback(athleteId), loadAssignedMessagingCoaches()])
-          : [{ available: true, feedback: [] }, []];
-
         if (!active) return;
         setProfile(profileRecord);
         setValues({
@@ -170,12 +180,29 @@ export function AthleteWorkspace({ path, navigate }) {
           graduation_year: profileRecord?.graduation_year?.toString() || '',
         });
         setAssignments(trainingResult.assignments);
-        setTrainingAvailable(trainingResult.available && feedbackResult.available);
-        setFeedback(feedbackResult.feedback);
-        setMessagingCoaches(coaches);
-        setSelectedCoachId((current) => coaches.some((coach) => coach.coach_id === current)
-          ? current
-          : coaches[0]?.coach_id || '');
+        setTrainingAvailable(trainingResult.available);
+        const needsMessaging = path === '/athlete' || path === '/athlete/messages';
+        if (needsMessaging) {
+          try {
+            const [feedbackResult, coaches] = await Promise.all([
+              loadAthleteFeedback(athleteId),
+              loadAssignedMessagingCoaches(),
+            ]);
+            if (!active) return;
+            setFeedback(feedbackResult.feedback);
+            setMessagingCoaches(coaches);
+            setMessagingAvailable(feedbackResult.available);
+            setMessagingError('');
+            setSelectedCoachId((current) => coaches.some((coach) => coach.coach_id === current)
+              ? current
+              : coaches[0]?.coach_id || '');
+          } catch (messageLoadError) {
+            if (active) {
+              setMessagingAvailable(false);
+              setMessagingError(displayError(messageLoadError, 'Coach messages could not be loaded.'));
+            }
+          }
+        }
       } catch (loadError) {
         if (active) {
           setTrainingAvailable(false);
@@ -191,7 +218,7 @@ export function AthleteWorkspace({ path, navigate }) {
   }, [athleteId, path]);
 
   useEffect(() => {
-    if (!athleteId || !['/athlete/performance', '/athlete/assessments'].includes(path)) {
+    if (!athleteId || !['/athlete', '/athlete/performance', '/athlete/assessments'].includes(path)) {
       setAssessmentResults([]);
       setAssessmentResultsLoading(false);
       return undefined;
@@ -288,6 +315,59 @@ export function AthleteWorkspace({ path, navigate }) {
     || user?.email
     || 'Athlete';
   const completedCount = assignments.filter(completedRecord).length;
+  const assignedCount = assignments.length;
+  const completionPercentage = assignedCount > 0 ? Math.round((completedCount / assignedCount) * 100) : null;
+  const pendingAssignments = assignments.filter((assignment) => !completedRecord(assignment));
+  const trainingStatus = assignedCount === 0
+    ? 'No active plan'
+    : pendingAssignments.length === 0
+      ? 'All assigned workouts complete'
+      : 'Training in progress';
+  const assessmentSummaries = summarizeAssessmentResults(assessmentResults);
+  const recentAssessmentRecords = assessmentResults.map((result) => ({
+    id: `assessment-${result.id}`,
+    title: result.assessment?.name || 'Assessment recorded',
+    detail: `${result.value} ${result.measurement_unit}`,
+    date: result.assessed_at,
+    timestamp: new Date(`${result.assessed_at}T12:00:00`).getTime(),
+    type: 'Assessment',
+  }));
+  const recentWorkoutRecords = assignments.flatMap((assignment) => {
+    const completion = completedRecord(assignment);
+    if (!completion?.completed_at) return [];
+    return [{
+      id: `workout-${assignment.id}`,
+      title: assignment.workout?.title || 'Assigned workout',
+      detail: 'Workout completed',
+      date: completion.completed_at,
+      timestamp: new Date(completion.completed_at).getTime(),
+      type: 'Workout',
+    }];
+  });
+  const recentActivities = [...recentWorkoutRecords, ...recentAssessmentRecords]
+    .sort((left, right) => right.timestamp - left.timestamp)
+    .slice(0, 5);
+  const latestActivity = recentActivities[0];
+  const latestCoachMessages = feedback
+    .filter((message) => message.sender_id !== athleteId)
+    .slice(-3)
+    .reverse();
+  const assignedCoachNames = messagingCoaches.map((coach) => coach.coach_name).filter(Boolean);
+  const newPersonalRecords = assessmentSummaries.filter(({ assessment, history, latest }) => {
+    if (history.length < 2) return false;
+    const previousBest = history.slice(0, -1).reduce((best, result) => (
+      assessment.higher_is_better
+        ? Number(result.value) > Number(best.value) ? result : best
+        : Number(result.value) < Number(best.value) ? result : best
+    ));
+    return assessment.higher_is_better
+      ? Number(latest.value) > Number(previousBest.value)
+      : Number(latest.value) < Number(previousBest.value);
+  });
+  const assessmentsToBuild = assessmentSummaries.filter(({ latest, personalBest }) => (
+    Number(latest.value) !== Number(personalBest.value)
+  ));
+  const assessmentsWithRetests = assessmentSummaries.filter(({ history }) => history.length > 1);
   const pageTitle = path === '/athlete'
     ? `Welcome, ${athleteName.split(' ')[0]}`
     : ({
@@ -310,25 +390,69 @@ export function AthleteWorkspace({ path, navigate }) {
       ) : (
         <>
           {path === '/athlete' && <>
-            <div className="athlete-welcome-strip">
-              <div><p>School</p><strong>{profile?.school || 'Add your school'}</strong><span>{profile?.graduation_year ? `Class of ${profile.graduation_year}` : 'Profile details'}</span></div>
-              <div><p>Primary focus</p><strong>{profile?.primary_position || 'Not set'}</strong><span>{profile?.competition_level || 'Training level not set'}</span></div>
-              <div><p>Training history</p><strong>{completedCount} completed</strong><span>{trainingAvailable ? 'Recorded workouts' : 'Training data not connected'}</span></div>
-            </div>
-            <div className="dashboard-grid athlete-grid-main">
-              <Card title="Assigned Workouts" eyebrow="YOUR TRAINING" action={<button className="card-link" onClick={() => navigate('/athlete/workouts')}>View all</button>}>
-                {!trainingAvailable
-                  ? <TrainingUnavailable />
-                  : <WorkoutList assignments={assignments.slice(0, 3)} onComplete={markComplete} completingId={completingId} />}
-              </Card>
-              <Card title="Training Profile" eyebrow="YOUR INFORMATION">
-                <p className="portal-record-copy">{profile?.training_goals || 'Add your goals so your coach can tailor your work.'}</p>
-                <button className="card-link" onClick={() => navigate('/athlete/profile')}>Review profile</button>
-              </Card>
-              <Card title="Performance Assessments" eyebrow="MEASURED PROGRESS" action={<button className="card-link" onClick={() => navigate('/athlete/performance')}>View progress</button>}>
-                <p className="portal-record-copy">Coach-recorded test results, personal bests, and improvement over time.</p>
-                <button className="card-link" onClick={() => navigate('/athlete/assessments')}>View assessment history</button>
-              </Card>
+            <div className="athlete-dashboard">
+              <section className="athlete-dashboard-hero">
+                <div className="athlete-dashboard-identity">
+                  <p className="athlete-dashboard-kicker">Athlete development</p>
+                  <h2>{athleteName}</h2>
+                  <p>{[
+                    [profile?.primary_position, profile?.secondary_position].filter(Boolean).join(' / '),
+                    profile?.school,
+                    profile?.graduation_year ? `Class of ${profile.graduation_year}` : '',
+                  ].filter(Boolean).join(' · ') || 'Complete your profile to add positions, school, and graduation year.'}</p>
+                </div>
+                <div className="athlete-dashboard-coach">
+                  <span>Assigned coach{assignedCoachNames.length === 1 ? '' : 'es'}</span>
+                  <strong>{messagingError ? 'Unavailable' : assignedCoachNames.length ? assignedCoachNames.join(', ') : 'Not assigned'}</strong>
+                  <button type="button" onClick={() => navigate('/athlete/messages')}>Open coach messages</button>
+                </div>
+              </section>
+
+              <div className="athlete-dashboard-stats">
+                <div className="athlete-dashboard-stat"><span>Training status</span><strong>{trainingAvailable ? trainingStatus : 'Unavailable'}</strong><small>Based on your current workout assignments</small></div>
+                <div className="athlete-dashboard-stat"><span>Assigned workouts</span><strong>{trainingAvailable ? assignedCount : '—'}</strong><small>Current assignments</small></div>
+                <div className="athlete-dashboard-stat"><span>Completed workouts</span><strong>{trainingAvailable ? `${completedCount} / ${assignedCount}` : '—'}</strong><small>{completionPercentage === null ? 'No assigned workouts yet' : `${completionPercentage}% completion`}</small>{completionPercentage !== null && <div className="athlete-dashboard-progress" aria-label={`${completionPercentage}% workout completion`}><span style={{ width: `${completionPercentage}%` }} /></div>}</div>
+                <div className="athlete-dashboard-stat"><span>Most recent activity</span><strong>{latestActivity?.title || 'No activity yet'}</strong><small>{latestActivity ? `${latestActivity.type} · ${displayDate(latestActivity.date)}` : 'Completed workouts and assessments appear here'}</small></div>
+              </div>
+
+              <div className="athlete-dashboard-main-grid">
+                <Card title="Current workouts" eyebrow="YOUR TRAINING PLAN" action={<button className="card-link" onClick={() => navigate('/athlete/workouts')}>All workouts</button>}>
+                  {!trainingAvailable
+                    ? <TrainingUnavailable />
+                    : <div className="athlete-dashboard-workout-list"><WorkoutList assignments={pendingAssignments.slice(0, 3)} onComplete={markComplete} completingId={completingId} emptyTitle={assignedCount ? 'All caught up' : 'No workouts assigned'} emptyCopy={assignedCount ? 'You have completed every workout currently assigned to you.' : 'Your coach has not assigned a workout yet.'} /></div>}
+                </Card>
+
+                <Card title="Coach communication" eyebrow="LATEST MESSAGES" action={<button className="card-link" onClick={() => navigate('/athlete/messages')}>Open Messages</button>}>
+                  {messagingError
+                    ? <div className="portal-alert error" role="alert">{messagingError}</div>
+                    : latestCoachMessages.length === 0
+                      ? <p className="athlete-dashboard-empty">{messagingAvailable ? 'No coach messages yet. Conversation updates will appear here.' : 'Coach messages are unavailable right now.'}</p>
+                      : latestCoachMessages.map((message) => <article className="athlete-dashboard-message" key={message.id}>
+                        <div className="athlete-dashboard-message-head"><strong>{messagingCoaches.find((coach) => coach.coach_id === message.coach_id)?.coach_name || 'Assigned coach'}</strong><time dateTime={message.created_at}>{displayDateTime(message.created_at)}</time></div>
+                        <p>{message.message}</p>
+                      </article>)}
+                </Card>
+
+                <Card title="Performance progress" eyebrow="ASSESSMENTS BY CATEGORY" className="athlete-dashboard-full" action={<button className="card-link" onClick={() => navigate('/athlete/performance')}>Assessment dashboard</button>}>
+                  <AssessmentProgress results={assessmentResults} loading={assessmentResultsLoading} error={assessmentResultsError} />
+                </Card>
+
+                <Card title="Development summary" eyebrow="RECORDED PROGRESS">
+                  <div className="athlete-dashboard-insights">
+                    <div className="athlete-dashboard-insight"><span>Personal records</span><strong>{newPersonalRecords.length ? `${newPersonalRecords.length} new best${newPersonalRecords.length === 1 ? '' : 's'} in the latest assessments` : assessmentsWithRetests.length ? 'No new personal best in the latest retests' : assessmentSummaries.length ? 'Retest to establish a progress trend' : 'No assessment results recorded yet'}</strong></div>
+                    <div className="athlete-dashboard-insight"><span>Areas to keep building</span><strong>{assessmentsToBuild.length ? `${assessmentsToBuild.length} latest result${assessmentsToBuild.length === 1 ? '' : 's'} not at personal best` : assessmentsWithRetests.length ? 'Latest retests match current personal bests' : 'More than one result is needed to compare progress'}</strong></div>
+                    <div className="athlete-dashboard-insight"><span>Training consistency</span><strong>{completionPercentage === null ? 'No assigned workouts to measure yet' : `${completedCount} of ${assignedCount} assigned workouts completed`}</strong></div>
+                    <div className="athlete-dashboard-insight"><span>Assessment history</span><strong>{assessmentResults.length ? `${assessmentResults.length} coach-recorded result${assessmentResults.length === 1 ? '' : 's'} across ${assessmentSummaries.length} test${assessmentSummaries.length === 1 ? '' : 's'}` : 'Your first recorded result will begin the trend'} </strong></div>
+                  </div>
+                  <button className="card-link" onClick={() => navigate('/athlete/profile')}>Review athlete profile</button>
+                </Card>
+
+                <Card title="Recent activity" eyebrow="TRAINING AND ASSESSMENTS" action={<button className="card-link" onClick={() => navigate('/athlete/performance')}>View progress</button>}>
+                  {recentActivities.length === 0
+                    ? <p className="athlete-dashboard-empty">Completed workouts and recorded assessments will appear here.</p>
+                    : <ul className="athlete-dashboard-activity">{recentActivities.map((activity) => <li key={activity.id}><i /><div><strong>{activity.title}</strong><small>{activity.type} · {activity.detail}</small></div><time>{displayDate(activity.date)}</time></li>)}</ul>}
+                </Card>
+              </div>
             </div>
           </>}
 
@@ -402,6 +526,8 @@ export function AthleteWorkspace({ path, navigate }) {
             <Card title="Messages" eyebrow="YOUR COACHING TEAM">
               {!trainingAvailable
                 ? <TrainingUnavailable />
+                : messagingError
+                  ? <div className="portal-alert error" role="alert">{messagingError}</div>
                 : messagingCoaches.length === 0
                   ? <EmptyState title="No assigned coach" copy="Messaging is available after a coach is assigned to your account." />
                   : <>
