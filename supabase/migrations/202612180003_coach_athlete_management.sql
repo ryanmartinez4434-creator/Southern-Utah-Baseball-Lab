@@ -125,10 +125,10 @@ SECURITY DEFINER
 SET search_path = ''
 AS $function$
 DECLARE
-  caller_id uuid := (SELECT auth.uid());
-  assignment_created_at timestamptz;
+  v_coach_id uuid := (SELECT auth.uid());
+  v_created_at timestamptz;
 BEGIN
-  IF caller_id IS NULL
+  IF v_coach_id IS NULL
      OR NOT public.subl_current_user_has_role('coach') THEN
     RAISE EXCEPTION 'Only an authenticated coach may assign an athlete.'
       USING ERRCODE = '42501';
@@ -141,7 +141,7 @@ BEGIN
 
   PERFORM pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(
-      caller_id::text || ':' || p_athlete_id::text,
+      v_coach_id::text || ':' || p_athlete_id::text,
       0::bigint
     )
   );
@@ -159,21 +159,21 @@ BEGIN
 
   INSERT INTO public.coach_athlete_assignments AS inserted_assignment
     (coach_id, athlete_id, created_at)
-  VALUES (caller_id, p_athlete_id, pg_catalog.now())
-  ON CONFLICT (coach_id, athlete_id) DO NOTHING
+  VALUES (v_coach_id, p_athlete_id, pg_catalog.now())
+  ON CONFLICT DO NOTHING
   RETURNING inserted_assignment.created_at
-  INTO assignment_created_at;
+  INTO v_created_at;
 
   IF FOUND THEN
     RETURN QUERY
-    SELECT caller_id, p_athlete_id, assignment_created_at, false;
+    SELECT v_coach_id, p_athlete_id, v_created_at, false;
     RETURN;
   END IF;
 
   SELECT existing_assignment.created_at
-  INTO assignment_created_at
+  INTO v_created_at
   FROM public.coach_athlete_assignments AS existing_assignment
-  WHERE existing_assignment.coach_id = caller_id
+  WHERE existing_assignment.coach_id = v_coach_id
     AND existing_assignment.athlete_id = p_athlete_id
   FOR KEY SHARE;
 
@@ -183,7 +183,7 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT caller_id, p_athlete_id, assignment_created_at, true;
+  SELECT v_coach_id, p_athlete_id, v_created_at, true;
 END;
 $function$;
 
