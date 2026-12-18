@@ -28,7 +28,15 @@ export function ProtectedRoute({ allowedRoles, navigate, children }) {
   }
 
   if (!session) return null;
-  if (!role) return null;
-  if (allowedRoles && !allowedRoles.includes(role)) return null;
+  if (!role || (allowedRoles && !allowedRoles.includes(role))) {
+    return (
+      <main className="auth-access-denied">
+        <p className="login-kicker">ACCOUNT ACCESS</p>
+        <h1>This portal is not available for your account.</h1>
+        <p>Your database role does not grant access to this section. Contact an administrator if you believe this is incorrect.</p>
+        <button className="button primary" onClick={() => navigate('/login')}>Return to sign in</button>
+      </main>
+    );
+  }
   return children;
 }

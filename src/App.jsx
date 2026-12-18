@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, ChevronRight, Dumbbell, Gauge, Menu, ShieldCheck, Target, X } from 'lucide-react';
 import { DashboardLayout } from './dashboard/DashboardLayout';
-import { athleteNavItems, AthleteAssessments, AthleteCalendar, AthleteMessages, AthleteOverview, AthletePerformance, AthleteProgram, AthleteProfile, AthleteVideos, AthleteWorkouts } from './dashboard/AthletePortal';
-import { CoachAssessments, CoachMessages, CoachNotes, CoachOverview, CoachPrograms, CoachRoster, CoachSettings, CoachVideos, CoachWorkload, ExerciseLibrary, WorkoutBuilder, AthleteProfile as CoachAthleteProfile, coachNavItems } from './dashboard/CoachPortal';
+import { athleteNavItems, AthleteWorkspace } from './dashboard/AthleteWorkspace';
+import { CoachWorkspace, coachNavItems } from './dashboard/CoachWorkspace';
 import LoginPage from './auth/LoginPage';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { useAuth } from './auth/AuthContext';
@@ -177,47 +177,26 @@ export default function App() {
 
   if (path === '/login') return <LoginPage navigate={navigate} />;
 
-  if (path.startsWith('/athlete')) {
-    let page = <AthleteOverview navigate={navigate} />;
-    if (path === '/athlete/workouts') page = <AthleteWorkouts navigate={navigate} />;
-    else if (path === '/athlete/program') page = <AthleteProgram />;
-    else if (path === '/athlete/performance') page = <AthletePerformance />;
-    else if (path === '/athlete/assessments') page = <AthleteAssessments />;
-    else if (path === '/athlete/videos') page = <AthleteVideos />;
-    else if (path === '/athlete/calendar') page = <AthleteCalendar />;
-    else if (path === '/athlete/messages') page = <AthleteMessages />;
-    else if (path === '/athlete/profile') page = <AthleteProfile />;
-
+  if (path === '/athlete' || path.startsWith('/athlete/')) {
     const athleteName = profile?.name || 'Athlete';
     const athleteInitials = athleteName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
     return (
       <ProtectedRoute allowedRoles={['athlete']} navigate={navigate}>
-        <DashboardLayout role="athlete" navItems={athleteNavItems} activePath={path} navigate={navigate} onLogout={handleLogout} user={{ name: athleteName, initials: athleteInitials }}>{page}</DashboardLayout>
+        <DashboardLayout role="athlete" homePath="/athlete" navItems={athleteNavItems} activePath={path} navigate={navigate} onLogout={handleLogout} user={{ name: athleteName, initials: athleteInitials }}>
+          <AthleteWorkspace path={path} navigate={navigate} />
+        </DashboardLayout>
       </ProtectedRoute>
     );
   }
 
-  if (path.startsWith('/coach')) {
-    let page = <CoachOverview navigate={navigate} />;
-    if (path === '/coach/athletes') page = <CoachRoster navigate={navigate} />;
-    else if (path.startsWith('/coach/athletes/')) {
-      const athleteId = path.split('/').pop();
-      page = <CoachAthleteProfile athleteId={athleteId} navigate={navigate} />;
-    } else if (path === '/coach/programs') page = <CoachPrograms />;
-    else if (path === '/coach/workout-builder') page = <WorkoutBuilder />;
-    else if (path === '/coach/exercises') page = <ExerciseLibrary />;
-    else if (path === '/coach/assessments') page = <CoachAssessments />;
-    else if (path === '/coach/videos') page = <CoachVideos />;
-    else if (path === '/coach/workload') page = <CoachWorkload />;
-    else if (path === '/coach/messages') page = <CoachMessages />;
-    else if (path === '/coach/notes') page = <CoachNotes />;
-    else if (path === '/coach/settings') page = <CoachSettings />;
-
+  if (path === '/coach' || path.startsWith('/coach/')) {
     const coachName = profile?.name || 'Coach';
     const coachInitials = coachName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
     return (
       <ProtectedRoute allowedRoles={['coach', 'admin']} navigate={navigate}>
-        <DashboardLayout role="coach" navItems={coachNavItems} activePath={path} navigate={navigate} onLogout={handleLogout} user={{ name: coachName, initials: coachInitials }}>{page}</DashboardLayout>
+        <DashboardLayout role={profile?.role || 'coach'} homePath="/coach" navItems={coachNavItems} activePath={path} navigate={navigate} onLogout={handleLogout} user={{ name: coachName, initials: coachInitials }}>
+          <CoachWorkspace path={path} navigate={navigate} />
+        </DashboardLayout>
       </ProtectedRoute>
     );
   }

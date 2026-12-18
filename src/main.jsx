@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './styles.css';
 import './dashboard/dashboard.css';
+import './dashboard/portal.css';
 import './auth/auth.css';
 import { AuthProvider } from './auth/AuthContext';
 

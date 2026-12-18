@@ -1,0 +1,361 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity, CalendarDays, CheckCircle2, ClipboardCheck, Dumbbell,
+  FileVideo, Gauge, LayoutDashboard, MessageSquare, User,
+} from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
+import {
+  completeTrainingAssignment,
+  isTrainingSchemaUnavailable,
+  loadAthleteAssignments,
+  loadAthleteFeedback,
+} from '../lib/trainingData';
+import { loadAthleteProfile, saveAthleteProfile } from '../lib/portalData';
+import { Card, EmptyState, PageHeading } from './DashboardLayout';
+
+const athleteNavItems = [
+  { label: 'Overview', path: '/athlete', icon: LayoutDashboard },
+  { label: 'My Workouts', path: '/athlete/workouts', icon: Dumbbell },
+  { label: 'My Program', path: '/athlete/program', icon: ClipboardCheck },
+  { label: 'Performance', path: '/athlete/performance', icon: Gauge },
+  { label: 'Assessments', path: '/athlete/assessments', icon: Activity },
+  { label: 'Video Review', path: '/athlete/videos', icon: FileVideo },
+  { label: 'Calendar', path: '/athlete/calendar', icon: CalendarDays },
+  { label: 'Messages', path: '/athlete/messages', icon: MessageSquare },
+  { label: 'My Profile', path: '/athlete/profile', icon: User },
+];
+
+const emptyValues = {
+  primary_position: '',
+  secondary_position: '',
+  school: '',
+  graduation_year: '',
+  competition_level: '',
+  training_goals: '',
+};
+
+const departments = [
+  ['pitching', 'Pitching Development'],
+  ['hitting', 'Hitting Development'],
+  ['athletic_performance', 'Athletic Performance'],
+];
+
+function displayError(error, fallback) {
+  if (error?.code === '42501') return 'Your account does not have permission for this action.';
+  if (error?.code === '23505') return 'This item has already been completed.';
+  return fallback;
+}
+
+function completedRecord(assignment) {
+  return Array.isArray(assignment.completion)
+    ? assignment.completion[0] || null
+    : assignment.completion || null;
+}
+
+function StateMessage({ error, success }) {
+  if (error) return <div className="portal-alert error" role="alert">{error}</div>;
+  if (success) return <div className="portal-alert success" role="status">{success}</div>;
+  return null;
+}
+
+function TrainingUnavailable() {
+  return (
+    <EmptyState
+      title="Training records are unavailable"
+      copy="Workout assignments and training history could not be loaded. Please try again or contact your coach."
+    />
+  );
+}
+
+function WorkoutList({ assignments, onComplete, completingId }) {
+  if (assignments.length === 0) {
+    return <EmptyState title="No workouts assigned" copy="Your coach has not assigned a workout yet." />;
+  }
+
+  return (
+    <div className="portal-record-list">
+      {assignments.map((assignment) => {
+        const workout = assignment.workout;
+        const completion = completedRecord(assignment);
+        const exercises = [...(workout?.workout_exercises || [])]
+          .sort((left, right) => left.position - right.position);
+
+        return (
+          <article className="portal-record" key={assignment.id}>
+            <div className="portal-record-heading">
+              <div>
+                <span className="portal-eyebrow">{workout?.department?.replaceAll('_', ' ') || 'Training'}</span>
+                <h3>{workout?.title || 'Assigned workout'}</h3>
+                {assignment.due_date && <small>Due {assignment.due_date}</small>}
+              </div>
+              {completion
+                ? <span className="portal-status complete"><CheckCircle2 /> Completed</span>
+                : <button
+                    className="primary-action"
+                    onClick={() => onComplete(assignment)}
+                    disabled={completingId === assignment.id}
+                  >
+                    {completingId === assignment.id ? 'Saving…' : 'Mark complete'}
+                  </button>}
+            </div>
+            {workout?.description && <p className="portal-record-copy">{workout.description}</p>}
+            {exercises.length > 0 && (
+              <ol className="portal-exercise-list">
+                {exercises.map((item) => (
+                  <li key={item.id}>
+                    <strong>{item.exercise?.name || 'Exercise'}</strong>
+                    <span>{[item.sets && `${item.sets} sets`, item.reps, item.load_text].filter(Boolean).join(' · ')}</span>
+                    {item.exercise?.instructions && <small>{item.exercise.instructions}</small>}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AthleteWorkspace({ path, navigate }) {
+  const { user, profile: authProfile } = useAuth();
+  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState(null);
+  const [assignments, setAssignments] = useState([]);
+  const [feedback, setFeedback] = useState([]);
+  const [trainingAvailable, setTrainingAvailable] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [completingId, setCompletingId] = useState(null);
+  const [values, setValues] = useState(emptyValues);
+  const athleteId = user?.id;
+
+  useEffect(() => {
+    if (!athleteId) return undefined;
+    let active = true;
+
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        const [profileRecord, trainingResult] = await Promise.all([
+          loadAthleteProfile(athleteId),
+          loadAthleteAssignments(athleteId),
+        ]);
+        const feedbackResult = path === '/athlete/messages'
+          ? await loadAthleteFeedback(athleteId)
+          : { available: true, feedback: [] };
+
+        if (!active) return;
+        setProfile(profileRecord);
+        setValues({
+          ...emptyValues,
+          ...Object.fromEntries(
+            Object.keys(emptyValues).map((field) => [field, profileRecord?.[field] ?? '']),
+          ),
+          graduation_year: profileRecord?.graduation_year?.toString() || '',
+        });
+        setAssignments(trainingResult.assignments);
+        setTrainingAvailable(trainingResult.available && feedbackResult.available);
+        setFeedback(feedbackResult.feedback);
+      } catch (loadError) {
+        if (active) {
+          setTrainingAvailable(false);
+          setError(displayError(loadError, 'Your portal data could not be loaded. Please try again.'));
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    load();
+    return () => { active = false; };
+  }, [athleteId, path]);
+
+  const setField = (field, value) => {
+    setValues((current) => ({ ...current, [field]: value }));
+    setSuccess('');
+    setError('');
+  };
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    if (!athleteId) return;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+
+    const graduationYear = values.graduation_year.trim();
+    const payload = {
+      ...values,
+      graduation_year: graduationYear ? Number(graduationYear) : null,
+    };
+
+    try {
+      const saved = await saveAthleteProfile(athleteId, payload, profile);
+      setProfile(saved);
+      setValues((current) => ({
+        ...current,
+        graduation_year: saved.graduation_year?.toString() || '',
+      }));
+      setSuccess('Profile saved. Your changes are stored in your account.');
+    } catch (saveError) {
+      setError(displayError(saveError, 'Your profile could not be saved. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function markComplete(assignment) {
+    setCompletingId(assignment.id);
+    setError('');
+    setSuccess('');
+    try {
+      const completion = await completeTrainingAssignment(assignment.id, athleteId, '');
+      setAssignments((current) => current.map((item) => (
+        item.id === assignment.id ? { ...item, completion: [completion] } : item
+      )));
+      setSuccess('Workout completion saved to your training history.');
+    } catch (completionError) {
+      setError(displayError(completionError, 'Workout completion could not be saved. Please try again.'));
+    } finally {
+      setCompletingId(null);
+    }
+  }
+
+  const athleteName = authProfile?.display_name?.trim()
+    || authProfile?.name
+    || user?.email
+    || 'Athlete';
+  const completedCount = assignments.filter(completedRecord).length;
+  const pageTitle = path === '/athlete'
+    ? `Welcome, ${athleteName.split(' ')[0]}`
+    : ({
+      '/athlete/workouts': 'My Workouts',
+      '/athlete/program': 'Training Plan',
+      '/athlete/performance': 'Training History',
+      '/athlete/assessments': 'Assessments',
+      '/athlete/videos': 'Video Review',
+      '/athlete/calendar': 'Training Calendar',
+      '/athlete/messages': 'Coach Feedback',
+      '/athlete/profile': 'My Profile',
+    }[path] || 'Athlete Portal');
+
+  return (
+    <div className="portal-workspace">
+      <PageHeading eyebrow="ATHLETE PORTAL" title={pageTitle} demo={false} />
+      <StateMessage error={error} success={success} />
+      {loading ? (
+        <div className="portal-loading" role="status">Loading your account data…</div>
+      ) : (
+        <>
+          {path === '/athlete' && <>
+            <div className="athlete-welcome-strip">
+              <div><p>School</p><strong>{profile?.school || 'Add your school'}</strong><span>{profile?.graduation_year ? `Class of ${profile.graduation_year}` : 'Profile details'}</span></div>
+              <div><p>Primary focus</p><strong>{profile?.primary_position || 'Not set'}</strong><span>{profile?.competition_level || 'Training level not set'}</span></div>
+              <div><p>Training history</p><strong>{completedCount} completed</strong><span>{trainingAvailable ? 'Recorded workouts' : 'Training data not connected'}</span></div>
+            </div>
+            <div className="dashboard-grid athlete-grid-main">
+              <Card title="Assigned Workouts" eyebrow="YOUR TRAINING" action={<button className="card-link" onClick={() => navigate('/athlete/workouts')}>View all</button>}>
+                {!trainingAvailable
+                  ? <TrainingUnavailable />
+                  : <WorkoutList assignments={assignments.slice(0, 3)} onComplete={markComplete} completingId={completingId} />}
+              </Card>
+              <Card title="Training Profile" eyebrow="YOUR INFORMATION">
+                <p className="portal-record-copy">{profile?.training_goals || 'Add your goals so your coach can tailor your work.'}</p>
+                <button className="card-link" onClick={() => navigate('/athlete/profile')}>Review profile</button>
+              </Card>
+              <Card title="Performance Assessments" eyebrow="MEASURED PROGRESS">
+                <EmptyState title="No assessment results yet" copy="Your coach will share verified measurements here when assessments are recorded." />
+              </Card>
+            </div>
+          </>}
+
+          {path === '/athlete/workouts' && (
+            <Card title="Assigned workouts" eyebrow="TRAINING">
+              {trainingAvailable
+                ? <WorkoutList assignments={assignments} onComplete={markComplete} completingId={completingId} />
+                : <TrainingUnavailable />}
+            </Card>
+          )}
+
+          {path === '/athlete/program' && (
+            <div className="dashboard-grid metric-grid">
+              {departments.map(([key, label]) => {
+                const count = assignments.filter((item) => item.workout?.department === key).length;
+                return <Card key={key} title={label} eyebrow="DEPARTMENT"><div className="portal-stat"><strong>{trainingAvailable ? count : '—'}</strong><span>{trainingAvailable ? 'assigned sessions' : 'not connected'}</span></div></Card>;
+              })}
+              <Card title="Assigned sessions" eyebrow="YOUR PLAN">
+                {trainingAvailable
+                  ? <WorkoutList assignments={assignments} onComplete={markComplete} completingId={completingId} />
+                  : <TrainingUnavailable />}
+              </Card>
+            </div>
+          )}
+
+          {path === '/athlete/performance' && (
+            <div className="dashboard-grid metric-grid">
+              <Card title="Completed workouts" eyebrow="TRAINING HISTORY"><div className="portal-stat"><strong>{trainingAvailable ? completedCount : '—'}</strong><span>verified completions</span></div></Card>
+              <Card title="Assigned workouts" eyebrow="CURRENT PLAN"><div className="portal-stat"><strong>{trainingAvailable ? assignments.length : '—'}</strong><span>total assignments</span></div></Card>
+              <Card title="Measurements" eyebrow="ASSESSMENTS"><EmptyState title="No measurements recorded" copy="Performance numbers will appear after a coach records an assessment." /></Card>
+              {trainingAvailable
+                ? <Card title="Workout history" eyebrow="COMPLETIONS"><WorkoutList assignments={assignments.filter(completedRecord)} onComplete={markComplete} completingId={completingId} /></Card>
+                : <Card title="Workout history" eyebrow="COMPLETIONS"><TrainingUnavailable /></Card>}
+            </div>
+          )}
+
+          {path === '/athlete/profile' && (
+            <div className="profile-layout">
+              <aside className="profile-summary">
+                <div className="profile-avatar">{athleteName.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</div>
+                <h2>{athleteName}</h2>
+                <p>{[profile?.primary_position, profile?.secondary_position].filter(Boolean).join(' · ') || 'Positions not set'}</p>
+                <span>{profile?.school || 'School not set'}</span>
+                {profile?.graduation_year && <div className="profile-tags"><small>Class of {profile.graduation_year}</small></div>}
+              </aside>
+              <Card title="Athlete Information" eyebrow="SAVED TO YOUR ACCOUNT" className="profile-form-card">
+                <form className="profile-form" onSubmit={saveProfile}>
+                  <label>Primary position<input value={values.primary_position} onChange={(event) => setField('primary_position', event.target.value)} maxLength="80" /></label>
+                  <label>Secondary position<input value={values.secondary_position} onChange={(event) => setField('secondary_position', event.target.value)} maxLength="80" /></label>
+                  <label>School<input value={values.school} onChange={(event) => setField('school', event.target.value)} maxLength="160" /></label>
+                  <label>Graduation year<input type="number" min="2000" max="2100" value={values.graduation_year} onChange={(event) => setField('graduation_year', event.target.value)} /></label>
+                  <label className="wide">Competition level<input value={values.competition_level} onChange={(event) => setField('competition_level', event.target.value)} maxLength="100" placeholder="High school, travel, college…" /></label>
+                  <label className="wide">Training goals<textarea value={values.training_goals} onChange={(event) => setField('training_goals', event.target.value)} rows="4" maxLength="2000" /></label>
+                  <div className="portal-form-actions wide"><button className="primary-action" type="submit" disabled={saving}>{saving ? 'Saving…' : profile ? 'Save changes' : 'Create athlete profile'}</button><small>Your account role and timestamps are managed by the system.</small></div>
+                </form>
+              </Card>
+            </div>
+          )}
+
+          {path === '/athlete/messages' && (
+            <Card title="Coach feedback" eyebrow="PRIVATE TO YOUR ACCOUNT">
+              {!trainingAvailable
+                ? <TrainingUnavailable />
+                : feedback.length === 0
+                  ? <EmptyState title="No coach feedback yet" copy="Feedback from your assigned coaching team will appear here." />
+                  : <div className="portal-record-list">{feedback.map((item) => <article className="portal-record" key={item.id}><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></article>)}</div>}
+            </Card>
+          )}
+
+          {['/athlete/assessments', '/athlete/videos', '/athlete/calendar'].includes(path) && (
+            <Card
+              title={path === '/athlete/assessments' ? 'Assessments' : path === '/athlete/videos' ? 'Video review' : 'Training calendar'}
+              eyebrow="NOT CONNECTED"
+            >
+              <EmptyState title="No records available" copy="This data type is not part of the current Supabase schema yet. No demonstration records are shown as real account data." />
+            </Card>
+          )}
+
+          {!athleteNavItems.some((item) => item.path === path) && (
+            <Card title="Page not found" eyebrow="ATHLETE PORTAL">
+              <EmptyState title="This athlete page does not exist" copy="Choose a destination from the athlete navigation." />
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export { athleteNavItems };

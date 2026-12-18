@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { Bell, ChevronDown, LogOut, Menu, Search, X } from 'lucide-react';
+import { LogOut, Menu, X } from 'lucide-react';
 
-export function DashboardLayout({ role, navItems, activePath, navigate, user, onLogout, children }) {
+export function DashboardLayout({ role, homePath, navItems, activePath, navigate, user, onLogout, children }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const go = (path) => { navigate(path); setMenuOpen(false); window.scrollTo({ top: 0 }); };
+  const accountLabel = role === 'admin' ? 'Administrator account' : role === 'coach' ? 'Coach account' : 'Athlete account';
 
   return (
     <div className="dashboard-app">
       <aside className={menuOpen ? 'dashboard-sidebar open' : 'dashboard-sidebar'}>
-        <button className="dashboard-brand" onClick={() => go(`/${role}`)} aria-label={`${role} dashboard home`}>
+        <button className="dashboard-brand" onClick={() => go(homePath || `/${role}`)} aria-label={`${role} dashboard home`}>
           <img src="/su-baseball-lab-logo-dark.svg" alt="Southern Utah Baseball Lab" />
         </button>
         <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X /></button>
@@ -24,7 +25,7 @@ export function DashboardLayout({ role, navItems, activePath, navigate, user, on
         </nav>
         <div className="sidebar-user">
           <div className="avatar">{user.initials}</div>
-          <div><strong>{user.name}</strong><small>{role === 'coach' ? 'Coach account' : 'Athlete account'}</small></div>
+          <div><strong>{user.name}</strong><small>{accountLabel}</small></div>
           <button className="sidebar-signout" onClick={onLogout} aria-label="Sign out">
             <LogOut />
           </button>
@@ -34,11 +35,7 @@ export function DashboardLayout({ role, navItems, activePath, navigate, user, on
       <div className="dashboard-main">
         <header className="dashboard-topbar">
           <button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation"><Menu /></button>
-          <div className="dashboard-search"><Search /><input aria-label="Search" placeholder={role === 'coach' ? 'Search athletes, programs, videos...' : 'Search your dashboard...'} /></div>
-          <button className="portal-switch" onClick={() => navigate(role === 'coach' ? '/athlete' : '/coach')}>
-            {role === 'coach' ? 'Athlete view' : 'Coach view'} <ChevronDown />
-          </button>
-          <button className="notification-button" aria-label="Notifications"><Bell /><span /></button>
+          <div className="dashboard-topbar-title"><strong>{accountLabel}</strong><span>Southern Utah Baseball Lab</span></div>
         </header>
         <main className="dashboard-content">{children}</main>
       </div>
@@ -47,7 +44,7 @@ export function DashboardLayout({ role, navItems, activePath, navigate, user, on
   );
 }
 
-export function PageHeading({ eyebrow, title, action, demo = true }) {
+export function PageHeading({ eyebrow, title, action, demo = false }) {
   return (
     <div className="page-heading">
       <div>{eyebrow && <p>{eyebrow}</p>}<h1>{title}</h1></div>

@@ -35,7 +35,7 @@ export function AuthProvider({ children }) {
 
     const nextProfile = {
       ...data,
-      name: data.full_name || data.name || user.email || 'Account',
+      name: data.display_name || data.full_name || data.name || user.email || 'Account',
       role: data.role || null,
     };
     setProfile(nextProfile);
@@ -104,7 +104,7 @@ export function AuthProvider({ children }) {
       options: {
         data: {
           full_name: fullName,
-          role: 'athlete',
+          display_name: fullName,
         },
       },
     });
