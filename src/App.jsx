@@ -4,6 +4,7 @@ import { DashboardLayout } from './dashboard/DashboardLayout';
 import { athleteNavItems, AthleteWorkspace } from './dashboard/AthleteWorkspace';
 import { CoachWorkspace, coachNavItems } from './dashboard/CoachWorkspace';
 import LoginPage from './auth/LoginPage';
+import InviteAcceptancePage from './auth/InviteAcceptancePage';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import { useAuth } from './auth/AuthContext';
 
@@ -175,6 +176,7 @@ export default function App() {
     navigate('/login');
   };
 
+  if (path === '/invite/accept') return <InviteAcceptancePage navigate={navigate} />;
   if (path === '/login') return <LoginPage navigate={navigate} />;
 
   if (path === '/athlete' || path.startsWith('/athlete/')) {

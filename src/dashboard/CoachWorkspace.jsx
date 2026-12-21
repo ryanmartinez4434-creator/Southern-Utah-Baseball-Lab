@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import {
   assignExistingAthlete,
+  inviteAthlete,
   loadCoachAthletes,
   updateAssignedAthleteProfile,
 } from '../lib/portalData';
@@ -256,6 +257,18 @@ export function CoachWorkspace({ path, navigate }) {
   const [assignmentPanelOpen, setAssignmentPanelOpen] = useState(false);
   const [assignmentAthleteId, setAssignmentAthleteId] = useState('');
   const [assignmentStatus, setAssignmentStatus] = useState({ type: '', message: '' });
+  const [invitePanelOpen, setInvitePanelOpen] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState({ type: '', message: '' });
+  const [inviteForm, setInviteForm] = useState({
+    email: '',
+    full_name: '',
+    school: '',
+    primary_position: '',
+    secondary_position: '',
+    graduation_year: '',
+    competition_level: '',
+    training_goals: '',
+  });
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileDraft, setProfileDraft] = useState(null);
   const [profileDraftError, setProfileDraftError] = useState('');
@@ -502,6 +515,64 @@ export function CoachWorkspace({ path, navigate }) {
         : safeMessage(assignmentError, 'The athlete could not be assigned. Please try again.');
       setAssignmentStatus({ type: 'error', message });
       setError(message);
+    } finally {
+      submissionLock.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function onInviteAthlete(event) {
+    event.preventDefault();
+    if (role !== 'coach') {
+      setInviteStatus({ type: 'error', message: 'Only coach accounts can invite athletes.' });
+      return;
+    }
+    if (submissionLock.current) return;
+
+    const graduationYearText = inviteForm.graduation_year.trim();
+    const graduationYear = Number(graduationYearText);
+    if (graduationYearText && (!/^\d{4}$/.test(graduationYearText) || graduationYear < 2000 || graduationYear > 2100)) {
+      setInviteStatus({ type: 'error', message: 'Graduation year must be a four-digit year from 2000 to 2100.' });
+      return;
+    }
+
+    submissionLock.current = true;
+    setSubmitting(true);
+    setError('');
+    setSuccess('');
+    setInviteStatus({ type: 'loading', message: 'Sending secure invitation…' });
+    let invitationSent = false;
+    try {
+      const result = await inviteAthlete({
+        ...inviteForm,
+        email: inviteForm.email.trim(),
+        full_name: inviteForm.full_name.trim(),
+        graduation_year: graduationYearText ? graduationYear : null,
+      });
+      invitationSent = true;
+      setInviteStatus({ type: 'success', message: result.message || 'Invitation sent. Refreshing roster…' });
+      setInviteForm({
+        email: '',
+        full_name: '',
+        school: '',
+        primary_position: '',
+        secondary_position: '',
+        graduation_year: '',
+        competition_level: '',
+        training_goals: '',
+      });
+      const refreshedRoster = await loadCoachAthletes(userId, role);
+      setRoster(refreshedRoster);
+      const message = result.message || 'Invitation sent and athlete added to your roster.';
+      setInviteStatus({ type: 'success', message });
+      setSuccess(message);
+    } catch (inviteError) {
+      const message = invitationSent
+        ? `Invitation sent, but roster refresh failed. Use Refresh roster to check the new athlete. ${safeMessage(inviteError, '')}`.trim()
+        : safeMessage(inviteError, 'The invitation could not be sent. Please try again or contact an administrator.');
+      setInviteStatus({ type: invitationSent ? 'success' : 'error', message });
+      if (invitationSent) setSuccess(message);
+      else setError(message);
     } finally {
       submissionLock.current = false;
       setSubmitting(false);
@@ -948,6 +1019,10 @@ export function CoachWorkspace({ path, navigate }) {
         </div>}
 
         {path === '/coach/athletes' && <Card title={`${filteredRoster.length} ${isAdmin ? 'athletes' : 'assigned athletes'}`} eyebrow="AUTHORIZED ROSTER" action={<div className="coach-roster-actions">
+          {!isAdmin && role === 'coach' && <button className="primary-action" type="button" onClick={() => {
+            setInvitePanelOpen((open) => !open);
+            setInviteStatus({ type: '', message: '' });
+          }}><UserPlus /> Invite athlete</button>}
           {!isAdmin && role === 'coach' && <button className="secondary-action" type="button" onClick={() => {
             setAssignmentPanelOpen((open) => !open);
             setAssignmentStatus({ type: '', message: '' });
@@ -955,6 +1030,23 @@ export function CoachWorkspace({ path, navigate }) {
           <button className="secondary-action" type="button" onClick={() => setRosterRefreshToken((token) => token + 1)} disabled={loading}><RefreshCw /> {loading ? 'Refreshing…' : 'Refresh roster'}</button>
         </div>}>
           {analyticsError && <div className="portal-alert error" role="alert">{analyticsError}</div>}
+          {invitePanelOpen && !isAdmin && role === 'coach' && <div className="coach-management-notice coach-invite-panel">
+            <div className="coach-invite-heading"><div><strong>Invite a new athlete</strong><p>A secure invitation will be sent by Supabase. The athlete will set a password from the email link; the account role is assigned server-side as athlete.</p></div><button className="secondary-action" type="button" onClick={() => setInvitePanelOpen(false)}>Close</button></div>
+            <form className="portal-stack-form" onSubmit={onInviteAthlete}>
+              <div className="portal-form-grid">
+                <label>Email address<input type="email" autoComplete="email" maxLength="254" value={inviteForm.email} onChange={(event) => setInviteForm((current) => ({ ...current, email: event.target.value }))} required /></label>
+                <label>Full name<input autoComplete="name" maxLength="120" value={inviteForm.full_name} onChange={(event) => setInviteForm((current) => ({ ...current, full_name: event.target.value }))} required /></label>
+                <label>School<input maxLength="160" value={inviteForm.school} onChange={(event) => setInviteForm((current) => ({ ...current, school: event.target.value }))} /></label>
+                <label>Primary position<input maxLength="80" value={inviteForm.primary_position} onChange={(event) => setInviteForm((current) => ({ ...current, primary_position: event.target.value }))} /></label>
+                <label>Secondary position<input maxLength="80" value={inviteForm.secondary_position} onChange={(event) => setInviteForm((current) => ({ ...current, secondary_position: event.target.value }))} /></label>
+                <label>Graduation year<input type="number" min="2000" max="2100" step="1" value={inviteForm.graduation_year} onChange={(event) => setInviteForm((current) => ({ ...current, graduation_year: event.target.value }))} /></label>
+                <label>Competition level<input maxLength="100" value={inviteForm.competition_level} onChange={(event) => setInviteForm((current) => ({ ...current, competition_level: event.target.value }))} /></label>
+                <label className="wide">Training goals<textarea rows="3" maxLength="2000" value={inviteForm.training_goals} onChange={(event) => setInviteForm((current) => ({ ...current, training_goals: event.target.value }))} /></label>
+              </div>
+              {inviteStatus.message && <div className={`portal-alert ${inviteStatus.type === 'success' ? 'success' : inviteStatus.type === 'loading' ? 'info' : 'error'}`} role={inviteStatus.type === 'success' || inviteStatus.type === 'loading' ? 'status' : 'alert'}>{inviteStatus.message}</div>}
+              <div className="portal-form-actions"><button className="primary-action" type="submit" disabled={submitting || !inviteForm.email.trim() || !inviteForm.full_name.trim()}>{submitting ? 'Sending invitation…' : 'Send invitation'}</button></div>
+            </form>
+          </div>}
           {assignmentPanelOpen && !isAdmin && role === 'coach' && <div className="coach-management-notice">
             <div><strong>Assign an existing athlete</strong><p>Enter a known athlete profile UUID. The trusted database function verifies the athlete role, uses your signed-in coach identity, and safely handles duplicates. Unassigned athlete discovery is not available in the current client.</p></div>
             <button className="secondary-action" type="button" onClick={() => setAssignmentPanelOpen(false)}>Close</button>

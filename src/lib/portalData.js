@@ -91,6 +91,22 @@ export async function assignExistingAthlete(athleteId) {
   return assignment;
 }
 
+export async function inviteAthlete(values) {
+  const client = requireSupabase();
+  const { data, error } = await client.functions.invoke('invite-athlete', { body: values });
+
+  if (error) {
+    const response = error.context;
+    if (response instanceof Response) {
+      const payload = await response.clone().json().catch(() => null);
+      if (payload?.error) throw new Error(payload.error);
+    }
+    throw error;
+  }
+  if (!data?.ok) throw new Error(data?.error || 'The athlete invitation was not completed.');
+  return data;
+}
+
 async function loadProfilesByIds(client, athleteIds) {
   if (athleteIds.length === 0) return [];
 

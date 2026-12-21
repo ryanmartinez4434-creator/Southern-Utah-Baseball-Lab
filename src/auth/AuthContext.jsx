@@ -128,6 +128,12 @@ export function AuthProvider({ children }) {
     setProfile(null);
   }, []);
 
+  const refreshProfile = useCallback(async () => {
+    if (!session?.user) return null;
+    setAuthError(null);
+    return loadProfile(session.user);
+  }, [session, loadProfile]);
+
   const value = useMemo(() => ({
     session,
     user: session?.user || null,
@@ -135,10 +141,11 @@ export function AuthProvider({ children }) {
     role: profile?.role || null,
     loading,
     authError,
+    refreshProfile,
     signIn,
     signUpAthlete,
     signOut,
-  }), [session, profile, loading, authError, signIn, signUpAthlete, signOut]);
+  }), [session, profile, loading, authError, refreshProfile, signIn, signUpAthlete, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
