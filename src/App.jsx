@@ -146,19 +146,24 @@ function Pricing({ navigate }) {
 }
 
 function Application() {
-  const [status, setStatus] = useState('idle');
-  const submit = (event) => {
-    event.preventDefault();
-    setStatus('configured');
-  };
-  return <><PageHeader kicker="ATHLETE APPLICATION" title="Begin the process." copy="Applications help us understand the athlete and whether the right coaching environment is available." />
-    <section className="form-section section"><form onSubmit={submit}>
-      <fieldset><legend>ATHLETE</legend><div className="form-grid"><label>Full name<input name="athleteName" required /></label><label>Age<input name="age" type="number" min="10" max="23" required /></label><label>Graduation year<input name="graduationYear" type="number" min="2026" max="2035" required /></label><label>Position<select name="position" required><option value="">Select position</option><option>Pitcher</option><option>Position player</option><option>Two-way player</option><option>Catcher</option></select></label></div></fieldset>
-      <fieldset><legend>GUARDIAN / CONTACT</legend><div className="form-grid"><label>Parent or guardian name<input name="guardianName" /></label><label>Parent or guardian email<input name="guardianEmail" type="email" /></label><label>Phone number<input name="phone" type="tel" /></label><label>Current baseball level<select name="level"><option>High school</option><option>Travel / club</option><option>College</option><option>Youth</option><option>Other</option></select></label></div></fieldset>
-      <fieldset><legend>TRAINING CONTEXT</legend><div className="form-grid"><label className="wide">Primary training goals<textarea name="goals" rows="4" required /></label><label className="wide">Training history<textarea name="history" rows="4" /></label><label>Equipment access<select name="equipment"><option>Gym and baseball facility</option><option>Basic gym</option><option>Home equipment</option><option>Not sure</option></select></label><label>Preferred format<select name="format"><option>Online coaching</option><option>In-person training</option><option>Combination</option><option>Not sure</option></select></label><label className="wide">Relevant notes<textarea name="notes" rows="3" /></label></div></fieldset>
-      {status === 'configured' && <div className="form-notice" role="status">This form is ready for Supabase. It has not been sent to a server yet—connect database credentials before accepting live applications.</div>}<button className="button primary" type="submit">Submit application <ArrowRight /></button>
-    </form></section>
-  </>;
+  return (
+    <>
+      <PageHeader
+        kicker="ATHLETE APPLICATION"
+        title="Begin the process."
+        copy="Applications help us understand the athlete and whether the right coaching environment is available."
+      />
+      <section className="form-section section">
+        <div style={{ width: "100%", maxWidth: "760px", margin: "0 auto" }}>
+          <iframe
+            src="https://tally.so/r/kbYBpe"
+            title="Southern Utah Baseball Lab Athlete Application"
+            style={{ width: "100%", height: "1400px", border: 0 }}
+          />
+        </div>
+      </section>
+    </>
+  );
 }
 
 function Contact() {
